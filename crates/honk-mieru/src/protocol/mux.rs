@@ -357,11 +357,14 @@ impl ClientMux {
             }
         };
 
+        let mut list = self.underlays.lock();
         if self.is_closed() {
+            drop(list);
             handle.close();
             return Err(MieruError::ClientClosed);
         }
-        self.underlays.lock().push(handle.clone());
+        list.push(handle.clone());
+        drop(list);
         debug!(host = %ep.host, port = ep.port, transport = ?ep.transport, "opened mieru underlay");
         Ok(handle)
     }

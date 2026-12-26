@@ -260,6 +260,14 @@ impl SessionCore {
         self.state.load(Ordering::Acquire) == STATE_CLOSED
     }
 
+    async fn wait_closed(&self) {
+        // notify_waiters does not retain permits for tasks first polled after close.
+        let closed = self.closed_notify.notified();
+        if !self.is_closed() {
+            closed.await;
+        }
+    }
+
     fn forward_state(&self, target: u8) {
         let mut cur = self.state.load(Ordering::Acquire);
         while cur < target {
@@ -321,7 +329,7 @@ impl SessionCore {
         }
         tokio::select! {
             biased;
-            _ = self.closed_notify.notified() => false,
+            _ = self.wait_closed() => false,
             res = self.inbound_tx.send(seg) => res.is_ok(),
         }
     }
@@ -457,7 +465,7 @@ impl SessionCore {
         loop {
             let seg = tokio::select! {
                 biased;
-                _ = self.closed_notify.notified() => return,
+                _ = self.wait_closed() => return,
                 maybe = rx.recv() => match maybe {
                     Some(seg) => seg,
                     None => return,
@@ -533,7 +541,7 @@ impl SessionCore {
             }
             tokio::select! {
                 biased;
-                _ = self.closed_notify.notified() => return false,
+                _ = self.wait_closed() => return false,
                 _ = self.recv_space_notify.notified() => {}
             }
         }
@@ -908,7 +916,7 @@ impl SessionCore {
             let Some(seg) = next_seg else {
                 tokio::select! {
                     biased;
-                    _ = self.closed_notify.notified() => return,
+                    _ = self.wait_closed() => return,
                     _ = self.output_notify.notified() => continue,
                 }
             };
@@ -938,7 +946,7 @@ impl SessionCore {
             let delay = self.next_packet_output_delay();
             tokio::select! {
                 biased;
-                _ = self.closed_notify.notified() => return,
+                _ = self.wait_closed() => return,
                 _ = self.output_notify.notified() => {}
                 _ = tokio::time::sleep(delay) => {}
             }

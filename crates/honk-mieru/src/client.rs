@@ -192,6 +192,14 @@ pub struct Client {
     mux: Arc<ClientMux>,
 }
 
+impl Drop for Client {
+    fn drop(&mut self) {
+        if !self.mux.is_closed() {
+            self.mux.retire();
+        }
+    }
+}
+
 impl Client {
     pub fn start(
         config: ClientConfig,
@@ -307,18 +315,25 @@ impl Client {
 /// closes it cleanly when dropped.
 pub struct TunneledClientStream {
     stream: ClientStream,
-    underlay: Arc<StreamUnderlay>,
+    _underlay: PrivateUnderlay,
 }
 
 impl TunneledClientStream {
+    pub fn is_request_sent(&self) -> bool {
+        self.stream.is_request_sent()
+    }
+
     pub fn is_target_confirmed(&self) -> bool {
         self.stream.is_target_confirmed()
     }
 }
 
-impl Drop for TunneledClientStream {
+// Own the carrier even while the handshake is pending or cancelled.
+struct PrivateUnderlay(Arc<StreamUnderlay>);
+
+impl Drop for PrivateUnderlay {
     fn drop(&mut self) {
-        self.underlay.close();
+        self.0.close();
     }
 }
 
@@ -373,7 +388,13 @@ pub async fn dial_over_stream(
     } else {
         config.mtu
     };
-    let underlay = StreamUnderlay::start(carrier, mtu, block, Some(effective.clone()), &spawner)?;
+    let underlay = PrivateUnderlay(StreamUnderlay::start(
+        carrier,
+        mtu,
+        block,
+        Some(effective.clone()),
+        &spawner,
+    )?);
     let session_id = loop {
         let candidate: u32 = rand::random();
         if candidate != 0 {
@@ -381,7 +402,7 @@ pub async fn dial_over_stream(
         }
     };
     let core = SessionCore::new(session_id, mtu, Some(effective));
-    underlay.attach_session(Arc::clone(&core), &spawner)?;
+    underlay.0.attach_session(Arc::clone(&core), &spawner)?;
     let mut session = SessionStream::new(core);
 
     let mode = if force_standard_handshake {
@@ -391,19 +412,10 @@ pub async fn dial_over_stream(
     };
     let stream = match mode {
         HandshakeMode::Standard => {
-            match tokio::time::timeout(timeout, post_dial_handshake(&mut session, cmd, target))
+            tokio::time::timeout(timeout, post_dial_handshake(&mut session, cmd, target))
                 .await
-            {
-                Ok(Ok(_)) => ClientStream::Standard(session),
-                Ok(Err(e)) => {
-                    underlay.close();
-                    return Err(e);
-                }
-                Err(_) => {
-                    underlay.close();
-                    return Err(MieruError::Timeout);
-                }
-            }
+                .map_err(|_| MieruError::Timeout)??;
+            ClientStream::Standard(session)
         }
         HandshakeMode::NoWait => {
             let req = encode_socks5_request(cmd, target)?;
@@ -411,5 +423,8 @@ pub async fn dial_over_stream(
         }
     };
 
-    Ok(TunneledClientStream { stream, underlay })
+    Ok(TunneledClientStream {
+        stream,
+        _underlay: underlay,
+    })
 }

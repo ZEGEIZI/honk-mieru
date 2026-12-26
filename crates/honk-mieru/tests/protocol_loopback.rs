@@ -810,3 +810,148 @@ async fn udp_underlay_arq_recovers_from_packet_loss() {
     assert_eq!(got, payload);
     client.close();
 }
+
+fn stream_config() -> ClientConfig {
+    ClientConfig {
+        username: USER.into(),
+        password: PASS.into(),
+        host: "127.0.0.1".into(),
+        port_bindings: vec![PortBinding {
+            start: 8964,
+            end: 8964,
+            transport: TransportKind::Stream,
+        }],
+        mtu: DEFAULT_MTU,
+        multiplexing: MultiplexingLevel::Low,
+        handshake_mode: HandshakeMode::NoWait,
+        traffic_pattern: TrafficPatternConfig::new(None).unwrap(),
+    }
+}
+
+async fn tunnel(
+    carrier: tokio::io::DuplexStream,
+    standard: bool,
+) -> honk_mieru::TunneledClientStream {
+    dial_over_stream(
+        &stream_config(),
+        Box::new(carrier),
+        SOCKS5_CMD_CONNECT,
+        &TargetAddr::Domain("chain.example".into(), 443),
+        Duration::from_secs(12),
+        standard,
+        Arc::new(TokioTaskSpawner),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn stream_reply_survives_cleanup_between_fragments() {
+    let addr = spawn_mock_tcp_server(None, None).await;
+    let mut peer = TcpStream::connect(addr).await.unwrap();
+    let (carrier, mut relay) = tokio::io::duplex(8192);
+    let bridge = tokio::spawn(async move {
+        let (mut from_client, mut to_client) = tokio::io::split(&mut relay);
+        let (mut from_server, mut to_server) = peer.split();
+        let upload = tokio::io::copy(&mut from_client, &mut to_server);
+        let download = async {
+            let first = from_server.read_u8().await.unwrap();
+            to_client.write_u8(first).await.unwrap();
+            // A cleanup tick occurs every five seconds while the frame is incomplete.
+            tokio::time::sleep(Duration::from_millis(5200)).await;
+            tokio::io::copy(&mut from_server, &mut to_client).await
+        };
+        tokio::select! { _ = upload => (), _ = download => () }
+    });
+    let stream = tunnel(carrier, true).await;
+    assert!(stream.is_target_confirmed());
+    bridge.abort();
+}
+
+#[tokio::test]
+async fn cancelled_chain_handshake_releases_carrier() {
+    let (carrier, mut peer) = tokio::io::duplex(8192);
+    {
+        let dial = tunnel(carrier, true);
+        tokio::pin!(dial);
+        tokio::select! {
+            _ = &mut dial => panic!("silent peer did not answer"),
+            first = peer.read_u8() => { first.unwrap(); }
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(1), peer.read_to_end(&mut Vec::new()))
+        .await
+        .expect("cancelled dial retained its private carrier")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn dropped_no_wait_tunnel_before_first_poll_releases_carrier() {
+    let (carrier, mut peer) = tokio::io::duplex(8192);
+    drop(tunnel(carrier, false).await);
+    tokio::time::timeout(Duration::from_secs(1), peer.read_to_end(&mut Vec::new()))
+        .await
+        .expect("unpolled session retained its private carrier")
+        .unwrap();
+}
+
+#[tokio::test]
+async fn dropping_last_client_releases_idle_mux() {
+    let connector = Arc::new(honk_mieru::TokioConnector);
+    let weak = Arc::downgrade(&connector);
+    let client = Client::start(stream_config(), connector, Arc::new(TokioTaskSpawner)).unwrap();
+    tokio::task::yield_now().await;
+    drop(client);
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while weak.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("cleaner retained abandoned mux");
+}
+
+#[tokio::test]
+async fn cancelled_chain_stops_a_blocked_private_writer() {
+    let (carrier, mut peer) = tokio::io::duplex(1);
+    {
+        let dial = tunnel(carrier, true);
+        tokio::pin!(dial);
+        tokio::select! {
+            _ = &mut dial => panic!("silent peer did not answer"),
+            first = peer.read_u8() => { first.unwrap(); }
+        }
+        tokio::task::yield_now().await;
+    }
+    let mut unread = Vec::new();
+    tokio::time::timeout(Duration::from_secs(1), peer.read_to_end(&mut unread))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(unread.len() <= 1, "writer finished a cancelled request");
+}
+
+#[tokio::test]
+async fn dropping_the_client_keeps_an_active_stream_usable() {
+    let addr = spawn_mock_tcp_server(None, None).await;
+    let mut cfg = stream_config();
+    cfg.port_bindings[0].start = addr.port();
+    cfg.port_bindings[0].end = addr.port();
+    cfg.handshake_mode = HandshakeMode::Standard;
+    let client = Client::start_default(cfg).unwrap();
+    let mut stream = client
+        .dial_tcp(
+            &TargetAddr::Domain("example.org".into(), 80),
+            Duration::from_secs(3),
+        )
+        .await
+        .unwrap();
+    drop(client);
+    stream.write_all(b"live").await.unwrap();
+    let mut reply = [0; 4];
+    tokio::time::timeout(Duration::from_secs(3), stream.read_exact(&mut reply))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(&reply, b"live");
+}

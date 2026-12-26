@@ -46,6 +46,7 @@ pub struct StreamUnderlayWriter {
     traffic_pattern: Option<TrafficPattern>,
     out_bytes: Arc<AtomicU64>,
     done: Arc<AtomicBool>,
+    done_notify: Arc<Notify>,
 }
 
 impl StreamUnderlayWriter {
@@ -54,6 +55,7 @@ impl StreamUnderlayWriter {
             return Err(MieruError::UnderlayClosed);
         }
         let mut st = self.state.lock().await;
+        let closed = self.done_notify.notified();
         if self.done.load(Ordering::Acquire) {
             return Err(MieruError::UnderlayClosed);
         }
@@ -153,8 +155,12 @@ impl StreamUnderlayWriter {
             }
         };
 
-        self.write_with_possible_fragment(&mut st.writer, &data_to_send, proto, first_write)
-            .await?;
+        // Only closing the entire carrier may interrupt a partial frame.
+        tokio::select! {
+            biased;
+            _ = closed => return Err(MieruError::UnderlayClosed),
+            result = self.write_with_possible_fragment(&mut st.writer, &data_to_send, proto, first_write) => result?,
+        }
         self.out_bytes
             .fetch_add(data_to_send.len() as u64, Ordering::Relaxed);
         Ok(())
@@ -310,6 +316,7 @@ impl StreamUnderlay {
             traffic_pattern: traffic_pattern.clone(),
             out_bytes: Arc::clone(&out_bytes),
             done: Arc::clone(&done),
+            done_notify: Arc::clone(&done_notify),
         });
 
         let underlay = Arc::new(Self {
@@ -410,31 +417,34 @@ impl StreamUnderlay {
         let mut clean_tick = tokio::time::interval(SESSION_CLEAN_INTERVAL);
         clean_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
-        let err_opt: Option<MieruError> = loop {
+        let err_opt = 'frames: loop {
+            let closed = self.done_notify.notified();
             if self.is_done() {
                 break None;
             }
-            let read_fut = read_one_stream_segment(
+            // read_exact may have consumed part of a frame when cleanup fires.
+            let read = read_one_stream_segment(
                 &mut reader,
                 &mut recv_cipher,
                 &template_recv,
                 &self.in_bytes,
             );
-            tokio::select! {
-                biased;
-                _ = self.done_notify.notified() => break None,
-                _ = clean_tick.tick() => {
-                    self.clean_closed_sessions();
-                    continue;
+            tokio::pin!(read, closed);
+            let segment = loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut closed => break 'frames None,
+                    _ = clean_tick.tick() => self.clean_closed_sessions(),
+                    result = &mut read => break result,
                 }
-                res = read_fut => match res {
-                    Ok(seg) => {
-                        if let Err(e) = self.dispatch_segment(seg).await {
-                            break Some(e);
-                        }
+            };
+            match segment {
+                Ok(seg) => {
+                    if let Err(e) = self.dispatch_segment(seg).await {
+                        break Some(e);
                     }
-                    Err(e) => break Some(e),
                 }
+                Err(e) => break Some(e),
             }
         };
 
