@@ -32,6 +32,7 @@ impl NodeDraft {
             )));
         }
         node.normalize_wireguard();
+        node.normalize_mieru();
         node.normalize_stream_transport()
             .map_err(|(field, reason)| project(DraftError::Field(field, reason)))?;
         if let Some(config) = node.vless_mut() {

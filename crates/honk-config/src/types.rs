@@ -15,6 +15,7 @@ pub enum NodeProtocol {
     Juicity,
     AnyTLS,
     WireGuard,
+    Mieru,
     /// Built-in bypass outbound; reserved, not a configurable protocol.
     Direct,
     /// Built-in reject outbound; reserved, not a configurable protocol.
@@ -40,6 +41,7 @@ impl NodeProtocol {
             Self::SS
             | Self::Socks5
             | Self::WireGuard
+            | Self::Mieru
             | Self::Direct
             | Self::Block
             | Self::Chain => (false, false, false),
@@ -59,6 +61,7 @@ impl NodeProtocol {
             NodeProtocol::Juicity => "juicity",
             NodeProtocol::AnyTLS => "anytls",
             NodeProtocol::WireGuard => "wireguard",
+            NodeProtocol::Mieru => "mieru",
             NodeProtocol::Direct => "direct",
             NodeProtocol::Block => "block",
             NodeProtocol::Chain => "chain",
@@ -81,6 +84,7 @@ impl std::str::FromStr for NodeProtocol {
             "juicity" => Ok(NodeProtocol::Juicity),
             "anytls" => Ok(NodeProtocol::AnyTLS),
             "wireguard" | "wg" => Ok(NodeProtocol::WireGuard),
+            "mieru" | "mierus" => Ok(NodeProtocol::Mieru),
             "direct" => Ok(NodeProtocol::Direct),
             "block" => Ok(NodeProtocol::Block),
             "chain" => Ok(NodeProtocol::Chain),

@@ -14,10 +14,11 @@ use crate::options::vocab::{coalesce_equal, optional_flow, packet_network};
 use crate::types::NodeProtocol;
 
 use super::{
-    AnyTlsConfig, Hysteria2Config, JuicityConfig, Node, OutboundConfig, QuicOptions,
-    ShadowsocksConfig, Socks5Config, StreamTransportOptions, TlsOptions, TrojanConfig, TuicConfig,
-    VlessConfig, VlessMultiplex, VlessUdpEncoding, VmessConfig, WireGuardConfig, WireGuardKey,
-    parse_wireguard_addresses,
+    AnyTlsConfig, Hysteria2Config, JuicityConfig, MIERU_DEFAULT_MTU, MieruConfig,
+    MieruHandshakeMode, MieruMultiplexing, MieruPortBinding, MieruTransport, Node, OutboundConfig,
+    QuicOptions, ShadowsocksConfig, Socks5Config, StreamTransportOptions, TlsOptions, TrojanConfig,
+    TuicConfig, VlessConfig, VlessMultiplex, VlessUdpEncoding, VmessConfig, WireGuardConfig,
+    WireGuardKey, parse_mieru_port_spec, parse_wireguard_addresses,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -160,6 +161,13 @@ flat_node_wire! { 'a;
     #[serde(default)] wg_allowed_ips: Option<Vec<ipnet::IpNet>> => #[serde(skip_serializing_if = "Option::is_none")] Option<&'a [ipnet::IpNet]>,
     #[serde(default)] wg_tcp_congestion_control: Option<TcpCongestionControl> => #[serde(skip_serializing_if = "Option::is_none")] Option<TcpCongestionControl>,
     #[serde(default, rename = "peers", alias = "wg_peers", deserialize_with = "raw_presence")] wg_peers: bool,
+    #[serde(default)] mieru_transport: Option<MieruTransport> => #[serde(skip_serializing_if = "Option::is_none")] Option<MieruTransport>,
+    #[serde(default)] mieru_port_range: Option<String> => #[serde(skip_serializing_if = "Option::is_none")] Option<String>,
+    #[serde(default)] mieru_port_bindings: Vec<MieruPortBinding> => #[serde(skip_serializing_if = "Option::is_none")] Option<&'a [MieruPortBinding]>,
+    #[serde(default)] mieru_mtu: Option<u16> => #[serde(skip_serializing_if = "Option::is_none")] Option<u16>,
+    #[serde(default)] mieru_multiplexing: Option<MieruMultiplexing> => #[serde(skip_serializing_if = "Option::is_none")] Option<MieruMultiplexing>,
+    #[serde(default)] mieru_handshake_mode: Option<MieruHandshakeMode> => #[serde(skip_serializing_if = "Option::is_none")] Option<MieruHandshakeMode>,
+    #[serde(default)] mieru_traffic_pattern: Option<String> => #[serde(skip_serializing_if = "Option::is_none")] Option<&'a str>,
     #[serde(default)] hops: Vec<String> => #[serde(skip_serializing_if = "Option::is_none")] Option<&'a [String]>,
     #[serde(default)] mark: Option<u32> => Option<u32>,
     #[serde(default)] tags: Vec<String> => &'a [String],
@@ -289,6 +297,7 @@ impl FlatNode {
                             | NodeProtocol::Tuic
                             | NodeProtocol::Juicity
                             | NodeProtocol::AnyTLS
+                            | NodeProtocol::Mieru
                     )),
             username
         );
@@ -377,6 +386,7 @@ impl FlatNode {
                         | NodeProtocol::VLess
                         | NodeProtocol::AnyTLS
                         | NodeProtocol::WireGuard
+                        | NodeProtocol::Mieru
                 ),
             network
         );
@@ -463,6 +473,27 @@ impl FlatNode {
         strip!(
             self.wg_tcp_congestion_control.is_some() && !wireguard,
             wg_tcp_congestion_control
+        );
+
+        let mieru = self.protocol == NodeProtocol::Mieru;
+        strip!(self.mieru_transport.is_some() && !mieru, mieru_transport);
+        strip!(self.mieru_port_range.is_some() && !mieru, mieru_port_range);
+        strip!(
+            !self.mieru_port_bindings.is_empty() && !mieru,
+            mieru_port_bindings
+        );
+        strip!(self.mieru_mtu.is_some() && !mieru, mieru_mtu);
+        strip!(
+            self.mieru_multiplexing.is_some() && !mieru,
+            mieru_multiplexing
+        );
+        strip!(
+            self.mieru_handshake_mode.is_some() && !mieru,
+            mieru_handshake_mode
+        );
+        strip!(
+            self.mieru_traffic_pattern.is_some() && !mieru,
+            mieru_traffic_pattern
         );
 
         if !dropped.is_empty() {
@@ -704,6 +735,41 @@ impl FlatNode {
                 config.normalize();
                 OutboundConfig::WireGuard(config)
             }
+            NodeProtocol::Mieru => {
+                let transport = flat.mieru_transport.unwrap_or(MieruTransport::Tcp);
+                let mut port_bindings = std::mem::take(&mut flat.mieru_port_bindings);
+                if let Some(range) = flat.mieru_port_range.take() {
+                    if !port_bindings.is_empty() {
+                        return Err(semantic_error(
+                            source,
+                            setting.clone().field("mieru_port_range"),
+                            "Mieru mieru_port_range cannot be combined with mieru_port_bindings",
+                        ));
+                    }
+                    let (start, end) = parse_mieru_port_spec(&range).map_err(|msg| {
+                        semantic_error(source, setting.clone().field("mieru_port_range"), msg)
+                    })?;
+                    port_bindings.push(MieruPortBinding {
+                        start,
+                        end,
+                        transport,
+                    });
+                } else if port_bindings.is_empty() && flat.port != 0 {
+                    port_bindings.push(MieruPortBinding::single(flat.port, transport));
+                }
+                let mut config = MieruConfig {
+                    username: flat.username.take(),
+                    password: flat.password.take(),
+                    port_bindings,
+                    mtu: flat.mieru_mtu.unwrap_or(MIERU_DEFAULT_MTU),
+                    multiplexing: flat.mieru_multiplexing.unwrap_or_default(),
+                    handshake_mode: flat.mieru_handshake_mode.unwrap_or_default(),
+                    traffic_pattern: flat.mieru_traffic_pattern.take(),
+                    network: flat.network.take(),
+                };
+                config.normalize(flat.port);
+                OutboundConfig::Mieru(config)
+            }
             NodeProtocol::Direct => OutboundConfig::Direct,
             NodeProtocol::Block => OutboundConfig::Block,
             NodeProtocol::Chain => {
@@ -732,6 +798,7 @@ impl FlatNode {
             updated_at: flat.updated_at,
         };
         node.normalize_wireguard();
+        node.normalize_mieru();
         node.normalize_stream_transport()
             .map_err(|(field, message)| {
                 semantic_error(source, setting.clone().field(field), message)
@@ -881,6 +948,17 @@ impl<'a> WireOptions<'a> {
                 wire.wg_tcp_congestion_control = (config.tcp_congestion_control
                     != TcpCongestionControl::Cubic)
                     .then_some(config.tcp_congestion_control);
+                wire.network = config.network.as_deref();
+            }
+            OutboundConfig::Mieru(config) => {
+                wire.username = config.username.as_deref();
+                wire.password = config.password.as_deref();
+                wire.mieru_port_bindings =
+                    (!config.port_bindings.is_empty()).then_some(config.port_bindings.as_slice());
+                wire.mieru_mtu = Some(config.mtu);
+                wire.mieru_multiplexing = Some(config.multiplexing);
+                wire.mieru_handshake_mode = Some(config.handshake_mode);
+                wire.mieru_traffic_pattern = config.traffic_pattern.as_deref();
                 wire.network = config.network.as_deref();
             }
             OutboundConfig::Chain(config) => wire.hops = Some(&config.hops),

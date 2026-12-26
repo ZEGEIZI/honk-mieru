@@ -320,7 +320,7 @@ fn uri(node: &Node) -> Result<String, ConfigError> {
     let host = authority_host(node.host())?;
     let mut out = format!("{}://", node.protocol().as_str());
     match &node.outbound {
-        Direct | Block | Chain(_) => return Err(unsupported()),
+        Direct | Block | Chain(_) | Mieru(_) => return Err(unsupported()),
         Socks5(c) => userinfo(&mut out, c.username.as_deref(), c.password.as_deref()),
         Shadowsocks(c) => {
             let method = required(c.encryption.as_deref())?;
@@ -389,7 +389,7 @@ fn uri(node: &Node) -> Result<String, ConfigError> {
         Trojan(c) => Some((&c.tls, "allowInsecure")),
         Vmess(c) => Some((&c.tls, "allowInsecure")),
         Vless(c) => Some((&c.tls, "allowInsecure")),
-        Shadowsocks(_) | Socks5(_) | WireGuard(_) | Direct | Block | Chain(_) => None,
+        Shadowsocks(_) | Socks5(_) | WireGuard(_) | Mieru(_) | Direct | Block | Chain(_) => None,
     };
     if let Some((tls, key)) = tls_query_key {
         tls_query(&mut query, tls, key);
@@ -442,6 +442,7 @@ fn uri(node: &Node) -> Result<String, ConfigError> {
             query.number("min_idle_session", c.min_idle_session);
         }
         WireGuard(c) => wireguard_query(&mut query, c),
+        Mieru(_) => unreachable!("Mieru uses dedicated share-link encoder"),
         Socks5(_) | Trojan(_) | Juicity(_) | Direct | Block | Chain(_) => {}
     }
     if let Some(quic) = node.outbound.quic() {
@@ -529,6 +530,12 @@ fn equivalent(original: &OutboundConfig, mut imported: OutboundConfig) -> bool {
             }
             false
         }
+        Mieru(a) => {
+            if let Mieru(b) = &mut imported {
+                restore_network(&a.network, &mut b.network);
+            }
+            false
+        }
         AnyTls(a) => {
             if let AnyTls(b) = &mut imported {
                 restore_network(&a.network, &mut b.network);
@@ -569,7 +576,10 @@ pub(super) fn encode(node: &Node) -> Result<String, ConfigError> {
             return Err(unsupported());
         }
     }
-    let link = uri(node)?;
+    let link = match &node.outbound {
+        OutboundConfig::Mieru(config) => super::mieru::encode(node, config)?,
+        _ => uri(node)?,
+    };
     // The import dialect can ignore unsupported claims. Compare *all* protocol fields, not just
     // the ID: options such as certificate pins and QUIC windows do not participate in identity.
     let decoded = Node::from_share_link_with_detailed_diagnostics_emit(&link, &mut |_| {})

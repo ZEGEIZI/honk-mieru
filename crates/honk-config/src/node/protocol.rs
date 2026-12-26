@@ -4,7 +4,7 @@ use super::headers;
 use super::validation::ValidationFailure;
 use crate::types::NodeProtocol;
 
-use super::{VlessConfig, WireGuardConfig, identity_field};
+use super::{MieruConfig, VlessConfig, WireGuardConfig, identity_field};
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TlsOptions {
@@ -320,6 +320,7 @@ pub enum OutboundConfig {
     Juicity(JuicityConfig),
     AnyTls(AnyTlsConfig),
     WireGuard(WireGuardConfig),
+    Mieru(MieruConfig),
     Direct,
     Block,
     Chain(ChainConfig),
@@ -344,6 +345,7 @@ impl OutboundConfig {
             NodeProtocol::Juicity => Self::Juicity(JuicityConfig::default()),
             NodeProtocol::AnyTLS => Self::AnyTls(AnyTlsConfig::default()),
             NodeProtocol::WireGuard => Self::WireGuard(WireGuardConfig::default()),
+            NodeProtocol::Mieru => Self::Mieru(MieruConfig::default()),
             NodeProtocol::Direct => Self::Direct,
             NodeProtocol::Block => Self::Block,
             NodeProtocol::Chain => Self::Chain(ChainConfig::new(Vec::new())),
@@ -362,6 +364,7 @@ impl OutboundConfig {
             Self::Juicity(_) => NodeProtocol::Juicity,
             Self::AnyTls(_) => NodeProtocol::AnyTLS,
             Self::WireGuard(_) => NodeProtocol::WireGuard,
+            Self::Mieru(_) => NodeProtocol::Mieru,
             Self::Direct => NodeProtocol::Direct,
             Self::Block => NodeProtocol::Block,
             Self::Chain(_) => NodeProtocol::Chain,
@@ -380,6 +383,7 @@ impl OutboundConfig {
             Self::Shadowsocks(_)
             | Self::Socks5(_)
             | Self::WireGuard(_)
+            | Self::Mieru(_)
             | Self::Direct
             | Self::Block
             | Self::Chain(_) => None,
@@ -398,6 +402,7 @@ impl OutboundConfig {
             Self::Shadowsocks(_)
             | Self::Socks5(_)
             | Self::WireGuard(_)
+            | Self::Mieru(_)
             | Self::Direct
             | Self::Block
             | Self::Chain(_) => None,
@@ -447,6 +452,7 @@ impl OutboundConfig {
             Self::Vless(config) => config.network.as_deref(),
             Self::AnyTls(config) => config.network.as_deref(),
             Self::WireGuard(config) => config.network.as_deref(),
+            Self::Mieru(config) => config.network.as_deref(),
             _ => None,
         }
     }
@@ -501,6 +507,10 @@ impl OutboundConfig {
             ]),
             Self::AnyTls(config) => identity_join(&[config.password.as_deref().unwrap_or("")]),
             Self::WireGuard(config) => config.identity_fingerprint(),
+            Self::Mieru(config) => identity_join(&[
+                config.username.as_deref().unwrap_or(""),
+                config.password.as_deref().unwrap_or(""),
+            ]),
             Self::Direct | Self::Block | Self::Chain(_) => String::new(),
         }
     }
@@ -572,6 +582,10 @@ impl OutboundConfig {
             if !config.udp_enabled() {
                 fingerprint.push_str("|net:tcp");
             }
+        }
+        if let Self::Mieru(config) = self {
+            fingerprint.push_str("|mieru:");
+            fingerprint.push_str(&config.identity_fingerprint());
         }
         fingerprint
     }

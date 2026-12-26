@@ -2,6 +2,8 @@
 mod chain;
 #[path = "nodes/group_exit.rs"]
 mod group_exit;
+#[path = "nodes/mieru.rs"]
+mod mieru;
 #[path = "nodes/share_link.rs"]
 mod share_link;
 #[path = "nodes/stored_node_identity.rs"]

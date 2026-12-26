@@ -27,6 +27,7 @@ use crate::options::vocab::{optional_text, vmess_cipher, xhttp_stream_transport}
 
 mod ech;
 mod encode;
+mod mieru;
 mod options;
 mod wireguard;
 mod xhttp;
@@ -141,6 +142,9 @@ impl Node {
                     (None, false)
                 }
             }
+            Some((scheme, payload)) if scheme.eq_ignore_ascii_case("mieru") => {
+                return mieru::parse_full(payload, source);
+            }
             _ => (None, false),
         };
         let first = decoded.as_deref().unwrap_or(first);
@@ -148,6 +152,9 @@ impl Node {
         let url = url::Url::parse(first.as_ref()).map_err(|_| invalid_link(source))?;
         if matches!(url.scheme(), "wireguard" | "wg") {
             return wireguard::parse(&url, source, emit);
+        }
+        if url.scheme() == "mierus" {
+            return mieru::parse_simple(&url, source);
         }
         let mut node = node_from_url(&url, source)?;
         if let Some(config) = ss_config {
@@ -202,7 +209,7 @@ fn node_from_url(url: &url::Url, source: &SourceRef) -> Result<Node, DetailedCon
                 "unknown-protocol",
                 source.clone(),
                 SettingPath::new("config").field("protocol"),
-                "unknown node protocol; expected socks5, socks4, socks4a, ss, trojan, anytls, vmess, vless, hysteria2, hysteria, hy2, tuic, juicity, wireguard or wg",
+                "unknown node protocol; expected socks5, socks4, socks4a, ss, trojan, anytls, vmess, vless, hysteria2, hysteria, hy2, tuic, juicity, wireguard, wg, mieru or mierus",
             ));
         }
     };
@@ -260,7 +267,9 @@ fn node_from_url(url: &url::Url, source: &SourceRef) -> Result<Node, DetailedCon
                 config.uuid = single()?;
                 config.encryption = Some("auto".into());
             }
-            OutboundConfig::WireGuard(_) => unreachable!("WireGuard has a dedicated URI adapter"),
+            OutboundConfig::WireGuard(_) | OutboundConfig::Mieru(_) => {
+                unreachable!("WireGuard and Mieru have dedicated URI adapters")
+            }
             OutboundConfig::Shadowsocks(_)
             | OutboundConfig::Direct
             | OutboundConfig::Block

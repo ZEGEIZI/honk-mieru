@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 mod draft;
 mod ech;
 mod headers;
+pub(crate) mod mieru;
 mod protocol;
 mod validation;
 mod vless;
@@ -17,6 +18,11 @@ pub use draft::{DraftError, NodeDraft};
 pub use ech::{
     MAX_ECH_CONFIG_BASE64_LEN, decode_and_validate_ech_config_list, ech_discovery_name,
     validate_ech_config_list,
+};
+pub use mieru::{
+    MIERU_DEFAULT_MTU, MIERU_MAX_CREDENTIAL_BYTES, MIERU_MAX_MTU, MIERU_MIN_MTU, MieruConfig,
+    MieruHandshakeMode, MieruMultiplexing, MieruPortBinding, MieruTransport,
+    canonicalize_mieru_port_bindings, parse_mieru_port_spec,
 };
 pub use protocol::*;
 pub(crate) use validation::bind_node_collection;
@@ -190,6 +196,7 @@ impl Node {
                     && !config.is_encrypted()
                     && config.tcp_path() == VlessTcpPath::Direct
             }
+            OutboundConfig::Mieru(config) => config.is_single_tcp_port(),
             OutboundConfig::Hysteria2(_)
             | OutboundConfig::Tuic(_)
             | OutboundConfig::Juicity(_)
@@ -245,7 +252,8 @@ impl Node {
         match &front.outbound {
             OutboundConfig::Trojan(_)
             | OutboundConfig::AnyTls(_)
-            | OutboundConfig::WireGuard(_) => front.network().is_none_or(|network| {
+            | OutboundConfig::WireGuard(_)
+            | OutboundConfig::Mieru(_) => front.network().is_none_or(|network| {
                 matches!(
                     crate::options::vocab::packet_network(network),
                     Ok(Some(true))
@@ -295,6 +303,7 @@ impl Node {
                         VlessUdpEncoding::Auto | VlessUdpEncoding::Native
                     )
             }
+            OutboundConfig::Mieru(config) => config.is_single_tcp_port() && config.udp_enabled(),
             _ => false,
         };
         can_frame && self.supports_tunneled_dial()
@@ -352,6 +361,31 @@ impl Node {
             } else {
                 format!("{}:{}", self.host, self.port)
             };
+        }
+    }
+
+    /// Canonicalize Mieru port bindings, primary port, address, and tuning at adapter boundaries.
+    pub fn normalize_mieru(&mut self) {
+        let port = self.port;
+        if let Some(config) = self.mieru_mut() {
+            config.normalize(port);
+            if let Some(primary) = config.primary_port()
+                && self.port == 0
+            {
+                self.port = primary;
+            }
+            if self.host.is_empty() && self.address.matches(':').count() > 1 {
+                return;
+            }
+            if !self.host().is_empty() && self.port != 0 {
+                let bare = unbracket_ipv6(self.host()).to_owned();
+                self.host = bare;
+                self.address = if self.host.parse::<Ipv6Addr>().is_ok() {
+                    format!("[{}]:{}", self.host, self.port)
+                } else {
+                    format!("{}:{}", self.host, self.port)
+                };
+            }
         }
     }
 
@@ -540,6 +574,20 @@ impl Node {
     pub fn wireguard_mut(&mut self) -> Option<&mut WireGuardConfig> {
         match &mut self.outbound {
             OutboundConfig::WireGuard(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    pub fn mieru(&self) -> Option<&MieruConfig> {
+        match &self.outbound {
+            OutboundConfig::Mieru(config) => Some(config),
+            _ => None,
+        }
+    }
+
+    pub fn mieru_mut(&mut self) -> Option<&mut MieruConfig> {
+        match &mut self.outbound {
+            OutboundConfig::Mieru(config) => Some(config),
             _ => None,
         }
     }
