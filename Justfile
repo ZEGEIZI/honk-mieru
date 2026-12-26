@@ -18,7 +18,7 @@ build-core:
     cargo build --release -p honk-core --features "ebpf"
 
 # Build honk-core for VyOS/Debian (static musl, portable) inside Alpine 3.24.
-# The features argument adds to the crate defaults (clash-api,jemalloc,rprx),
+# The features argument adds to the crate defaults (clash-api,jemalloc,rprx,mieru),
 # so `just build-musl ebpf` is the clash-api-only shape; use build-musl-native
 # for the exact native-api-only feature set. Requires docker or podman.
 build-musl features="ebpf,native-api":

@@ -24,7 +24,7 @@ This crate implements the client side of the **Mieru v3** proxy protocol in pure
 | `pkg/protocol/underlay_stream.go` | `src/protocol/underlay_stream.rs` | TCP `StreamUnderlay`, implicit nonce framing, `tcpFragment`, session demux |
 | `pkg/protocol/underlay_packet.go` | `src/protocol/underlay_packet.rs` | UDP `PacketUnderlay`, stateless per-packet nonce, peer filtering, idle session cleanup |
 | `pkg/protocol/session.go` | `src/protocol/session.rs` | Client `Session` (`AsyncRead + AsyncWrite`), open piggyback, UDP ARQ/ACK/retransmit/heartbeat, 2-stage close & remote-close grace |
-| `pkg/protocol/mux.rs` | `src/protocol/mux.rs` | Client `Mux`: endpoint pool, probabilistic reuse, maintenance & joinable teardown |
+| `pkg/protocol/mux.go` | `src/protocol/mux.rs` | Client `Mux`: endpoint pool, probabilistic reuse, maintenance & joinable teardown |
 | `apis/model/{addr,socks}.go`, `apis/internal/{handshake,early_conn}.go`, `apis/common/{packet_over_stream,udp_associate_wrapper}.go` | `src/socks5.rs` | SOCKS5 `CONNECT` & `UDP ASSOCIATE`, `EarlyStream` (0-RTT), `PacketOverStream`, UDP associate framing |
 | `apis/client/{client,interface}.go` | `src/client.rs`, `src/connector.rs` | Public client facade & injectable transport/socket/task-spawner traits |
 

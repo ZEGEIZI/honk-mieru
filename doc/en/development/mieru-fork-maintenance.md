@@ -50,6 +50,7 @@ When merging upstream `honk`, inspect only these small anchor points if conflict
    - `src/clash_api.rs` (`NodeProtocol::Mieru => "Mieru"`)
    - `src/native_api/catalog.rs` (`endpoint(false)`), `src/native_api/secrets.rs` (redact `username`/`password`)
 5. **Tooling & docs**: `Justfile`, `ci/outbound-ci.sh`, `AGENTS.md`, `doc/*/reference/nodes.md`, `doc/README.md`.
+6. `.github/workflows/release.yml`, `.github/workflows/ci.yml` — Keep `mieru` explicit in release feature lists that disable defaults. The CI workflow runs the pinned Go peer and checks the build without Mieru.
 
 ### Upstream `honk` Merge Procedure
 

@@ -458,6 +458,12 @@ jobs:
       # root-gated kernel half runs in the ebpf lane from the same tables.
       - name: Routing rule-matching goldens
         run: cargo nextest run -p honk-core --features native-ui,dns-syslog --lib --profile ci --no-tests=fail -E 'test(/^routing::golden::/)'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/mieru-peer/go.mod
+          cache-dependency-path: tools/mieru-peer/go.sum
+      - name: Mieru interoperability with the pinned Go peer
+        run: ci/run-mieru-interop.sh
       - name: Configured TCP and UDP chain interoperability (pinned loopback peers)
         run: |
           set -euo pipefail
@@ -1070,7 +1076,7 @@ jobs:
           bpf-linker --version
       - run: cargo check -p honk-core --features ebpf,native-api --tests
       # The release native-api-only artifact drops the default-on clash-api.
-      - run: cargo check -p honk-core --no-default-features --features ebpf,native-api,rprx,jemalloc
+      - run: cargo check -p honk-core --no-default-features --features ebpf,native-api,rprx,mieru,jemalloc
       - name: Write eBPF compile-guard CI report
         if: always()
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -1330,6 +1336,12 @@ jobs:
           test_name=parsed_vless_has_no_backend_without_rprx
           test "$(cargo test -p honk-outbound --no-default-features --test feature_boundary "$test_name" -- --exact --list --format terse)" = "$test_name: test"
           cargo test -p honk-outbound --no-default-features --test feature_boundary
+      - name: Test outbound without Mieru
+        run: |
+          set -euo pipefail
+          test_name=mieru_has_no_backend_or_runtime_without_feature
+          test "$(cargo test -p honk-outbound --no-default-features --test mieru_feature_boundary "$test_name" -- --exact --list --format terse)" = "$test_name: test"
+          cargo test -p honk-outbound --no-default-features --test mieru_feature_boundary
       - name: Test toolbox without rprx
         run: |
           set -euo pipefail
@@ -1439,7 +1451,7 @@ jobs:
       - name: Build core and toolbox in Alpine 3.24
         run: |
           set -euo pipefail
-          ci/build-musl.sh honk-core --no-default-features --features clash-api,ebpf,rprx,jemalloc
+          ci/build-musl.sh honk-core --no-default-features --features clash-api,ebpf,rprx,mieru,jemalloc
           ci/build-musl.sh honk-tool
       - name: Start the musl binaries
         working-directory: target/x86_64-unknown-linux-musl/release

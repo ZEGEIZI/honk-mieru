@@ -232,7 +232,7 @@ jobs:
             native-api) features=native-api ;;
             *) printf 'unknown variant: %s\n' "${{ matrix.variant }}" >&2; exit 1 ;;
           esac
-          features="ebpf,rprx,$features"
+          features="ebpf,rprx,mieru,$features"
           if [[ "${{ matrix.suffix }}" != "-stock" ]]; then
             features+=,jemalloc
           fi

@@ -47,6 +47,7 @@
    - `src/clash_api.rs`（`NodeProtocol::Mieru => "Mieru"`）
    - `src/native_api/catalog.rs`（`endpoint(false)`）、`src/native_api/secrets.rs`（对 `username` / `password` 脱敏）
 5. **构建与文档**：`Justfile`、`ci/outbound-ci.sh`、`AGENTS.md`、`doc/*/reference/nodes.md`、`doc/README.md`。
+6. `.github/workflows/release.yml`, `.github/workflows/ci.yml` — 关闭默认特性的发布构建须显式保留 `mieru`。CI 使用锁定版本的 Go 服务端做互通测试，并单独检查关闭 Mieru 特性的构建。
 
 ### 合并上游 `honk` 的标准步骤
 
