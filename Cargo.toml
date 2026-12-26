@@ -11,6 +11,7 @@ members = [
     "crates/honk-datapath",
     "crates/honk-xsk",
     "crates/honk-nfqueue",
+    "crates/honk-mieru",
     "crates/honk-outbound",
     "crates/honk-core",
     "crates/honk-tool",
@@ -35,6 +36,7 @@ honk-io = { path = "crates/honk-io" }
 honk-datapath = { path = "crates/honk-datapath" }
 honk-xsk = { path = "crates/honk-xsk" }
 honk-nfqueue = { path = "crates/honk-nfqueue" }
+honk-mieru = { path = "crates/honk-mieru" }
 honk-outbound = { path = "crates/honk-outbound" }
 
 # Async runtime
@@ -215,6 +217,8 @@ opt-level = 3
 [profile.release.package.honk-xsk]
 opt-level = 3
 [profile.release.package.honk-datapath]
+opt-level = 3
+[profile.release.package.honk-mieru]
 opt-level = 3
 [profile.release.package.quiche]
 opt-level = 3
