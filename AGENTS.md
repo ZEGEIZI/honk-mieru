@@ -68,6 +68,7 @@ Maintaining this guide: a rule that binds every change goes in this file; a subs
     ├── honk-io               # Protocol-neutral, budgeted UDP batch I/O for readiness owners (workspace member)
     ├── honk-datapath         # Scoped frame ownership and L2 output headers; device authority stays in adapters (workspace member)
     ├── honk-xsk              # Linux XDP/AF_XDP device primitives for explicit consumers and the configured daemon; UMEM retained until process exit (workspace member)
+    ├── honk-mieru            # Pure-Rust Mieru v3 client protocol aligned with enfein/mieru v3.41.0 (workspace member)
     ├── honk-outbound         # Proxy handlers, groups, health checks (workspace member)
     ├── honk-core             # eBPF proxy engine, library + `honk-core` binary (workspace member)
     ├── honk-tool             # CLI: sub, bpf, diagnose, geosite and geoip (workspace member)

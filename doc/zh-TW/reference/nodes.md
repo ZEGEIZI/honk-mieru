@@ -77,6 +77,13 @@ Node 模型包含下列欄位。分享連結會從協定方案、userinfo、位�
 | `wg_reserved` | byte[3]? | null | WARP 用戶端識別碼；驅動程式將它保留在封包標頭第 1–3 位元組；全零視同省略 |
 | `wg_allowed_ips` | CIDR string[] | `["0.0.0.0/0", "::/0"]` | 唯一 peer 的目的/來源前綴；派生身分前遮罩主機位元、排序並去重；明確空清單會遭拒 |
 | `wg_tcp_congestion_control` | string? | `cubic`（省略） | 隧道內 TCP 壅塞控制：`cubic`（預設，序列化時省略）或 `bbr`（BBRv3，不含 ECN）。僅 WireGuard 支援；其他協定會發出警告並剝離。不參與節點身分派生；熱重新載入變更此欄位會取代使用中隧道，不計為節點失敗。 |
+| `mieru_transport` | enum? | `TCP` | Mieru 單一繫結簡寫傳輸協定（`TCP` 或 `UDP`）；設定 `mieru_port_bindings` 時忽略。 |
+| `mieru_port_range` | string? | `null` | Mieru 閉區間連接埠範圍（如 `"2012-2022"`）簡寫；不可與 `mieru_port_bindings` 併用。 |
+| `mieru_port_bindings` | object[] | `[]` | 規範化排序並合併後的 Mieru `{start, end, transport}` 連接埠繫結清單。 |
+| `mieru_mtu` | u16? | `1400` | Mieru 底層傳輸 MTU，範圍 `1280..=1500`；不參與節點身分派生。 |
+| `mieru_multiplexing` | enum? | `MULTIPLEXING_LOW` | Mieru 工作階段多工等級（`MULTIPLEXING_OFF`、`LOW`、`MIDDLE`、`HIGH`）。 |
+| `mieru_handshake_mode` | enum? | `HANDSHAKE_STANDARD` | Mieru 交握模式（`HANDSHAKE_STANDARD` 1-RTT 或 `HANDSHAKE_NO_WAIT` 0-RTT）。 |
+| `mieru_traffic_pattern` | base64 string? | `null` | 可選的 Base64 編碼 proto3 `TrafficPattern`（`tcpFragment`、`nonce`、`padding`、`lowEntropy`）。 |
 | `mark` | u32? | `null` | 結構化模型中的出站 `SO_MARK`；不是 dae 分享連結查詢參數。 |
 | `tags` | string[] | `[]` | 分類後設資料；不是 dae 分享連結查詢參數。 |
 | `subscription_id` / `group_id` | UUID? | `null` | 匯入與執行時歸屬後設資料。 |
@@ -318,6 +325,8 @@ XHTTP 身分還包含有效的 TLS/明文安全設定，以及全部已接受的
 WebSocket 的非空標準 header map 也參與身分派生。header 名稱大小寫、插入順序與等值別名不改變身分，值不同則改變身分；省略或空 map 保留原有身分。
 
 WireGuard 身分包含規範化後的端點 host/port、解碼後的私鑰/公鑰/預共享金鑰、本機隧道主機位址、reserved 位元組、已遮罩/排序/去重的 allowed IPs，以及有效的 UDP 權限。數字端點寫法與 DNS ASCII 大小寫會規範化；本機隧道位址的 `/長度` 後綴會被捨棄，不遮罩主機位，因此不改變身分。全零 PSK 或 reserved 視同省略。MTU、persistent keepalive 與 `wg_tcp_congestion_control` 只調校同一個已認證 peer，不選擇另一條撥號路徑，因此不參與身分；顯示名稱、tags、mark 與來源中繼資料同樣不參與。其他協定既有的身分規則不變。
+
+Mieru 身分包含規範化主機、使用者名稱、密碼、排序合併後的 `mieru_port_bindings`、`mieru_multiplexing`、`mieru_handshake_mode`、規範 Base64 的 `mieru_traffic_pattern` 以及有效 UDP 權限（`network`）。`mieru_mtu` 只調校同一已認證伺服器，不參與節點身分派生。
 
 拼接前，每個原始憑據欄位、撥號形態欄位和有效的 `host` 值都會將 `\` 轉義為 `\\`，將 `|` 轉義為 `\|`。拼接後的指紋不再轉義。通過 `Config::validate` 的節點，不同身分欄位必然產生不同的 hash 輸入。完整設定驗證拒絕的節點不受此保證，即使 `Node::from_share_link` 能為其派生 ID。
 
@@ -890,6 +899,24 @@ node {
 }
 ```
 
+## Mieru
+
+honk 內建純 Rust 的 **Mieru v3** 用戶端協定實作，對齊上游 `enfein/mieru` `v3.41.0`（透過預設啟用的 `mieru` 功能旗標控制）。完整支援 TCP 與 UDP 底層承載、連接埠範圍與多連接埠繫結、多工等級（`MULTIPLEXING_OFF` / `LOW` / `MIDDLE` / `HIGH`）、0-RTT 交握（`HANDSHAKE_NO_WAIT`）、完整 proto3 `TrafficPattern`（`tcpFragment`、`nonce`、`padding` 與 32/40/48/56 四種 `lowEntropy` 模式及遮罩輪轉），以及 Full-Cone UDP ASSOCIATE 共用來源。
+
+支援兩種官方分享連結格式：
+
+- `mierus://user:pass@host?profile=...&port=...&protocol=...[#remark]`：可重複的 `port`（單一連接埠或 `start-end` 閉區間範圍）與 `protocol`（`TCP` / `UDP`）配對，以及可選的 `mtu`（`1280..=1500`）、`multiplexing`、`handshake-mode` 與 `traffic-pattern`（Base64 proto3，保留字面 `+`）。未知查詢鍵會遭拒。
+- `mieru://<base64-protobuf>[#remark]`：完整 `ClientConfig` protobuf 連結，依 `activeProfile`（或唯一設定檔）匯入；不支援多伺服器設定與內嵌 `dialer`（請改用 honk [鏈式節點](#鏈式節點)）。
+
+`Node::to_share_link` 匯出規範的 `mierus://` 連結；若透過 `network: "tcp"` 停用 UDP，為避免有損匯出會拒絕產生連結。
+
+```dae
+node {
+    mieru_tcp: 'mierus://alice:secret@edge.example.com?profile=m1&port=8964&protocol=TCP&multiplexing=MULTIPLEXING_MIDDLE&handshake-mode=HANDSHAKE_NO_WAIT#m1'
+    mieru_udp: 'mierus://alice:secret@edge.example.com?profile=m2&port=2012-2022&protocol=UDP&mtu=1360#m2'
+}
+```
+
 ## 鏈式節點
 
 TCP 和 UDP 鏈式代理都支援 2–4 跳。依入口到出口的順序列出節點名稱，用 `->` 分隔。
@@ -930,10 +957,10 @@ honk 依一般方式連線到入口。後續各跳使用前一跳提供的串流
 | 鏈位置 | 支援的節點 |
 | --- | --- |
 | 入口 | 任意代理節點，依原方式撥號 |
-| 之後各跳，包括出口 | SOCKS5；Shadowsocks；不使用 XHTTP 的 Trojan 與 VMess；不使用 Vision、Encryption、XHTTP 或 TCP 多路複用（`mux=h2mux` 或 Mux.Cool）的 VLESS |
+| 之後各跳，包括出口 | SOCKS5；Shadowsocks；不使用 XHTTP 的 Trojan 與 VMess；不使用 Vision、Encryption、XHTTP 或 TCP 多路複用（`mux=h2mux` 或 Mux.Cool）的 VLESS；單一 TCP 連接埠的 Mieru |
 | 經資料報的後續跳點 | Hysteria2、TUIC 或 Juicity；前綴須能轉送 UDP，Hy2 跳埠還須支援多目的地收發 |
 
-AnyTLS 和 WireGuard 只能作為入口。VMess 與 VLESS 各跳須啟用 `rprx`。
+AnyTLS、WireGuard 以及使用 UDP、連接埠範圍或多繫結的 Mieru 只能作為入口。VMess 與 VLESS 各跳須啟用 `rprx`，Mieru 須啟用 `mieru`。
 
 honk 依一般方式解析入口伺服器。串流後續跳點的伺服器網域名稱由前一跳解析。後置 QUIC 經過應用層代理時，由該代理在遠端解析伺服器網域名稱，跳埠時亦然；經過 WireGuard 入口時，必須使用 IP 字面值或明確指定的固定位址。兩種路徑都不會退回本機 DNS 或直接連線。後續跳點拒絕依網域名稱探索 ECH；靜態 ECH、IP 字面值 TLS 伺服器名稱和 REALITY 不需要該查詢。
 
@@ -995,6 +1022,7 @@ XHTTP 以外，未知查詢 key 會被忽略，因此拼錯 key 名不會報錯�
 | `juicity://` | Juicity userinfo 與共用 QUIC/TLS 查詢參數 |
 | `socks5://` | SOCKS5 userinfo；也接受 `socks4://` 和 `socks4a://`，但仍使用 SOCKS5 協定，因此不能連線僅支援 SOCKS4 的伺服器端 |
 | `wireguard://`、`wg://` | 單 peer WireGuard 使用者資訊/查詢參數中的金鑰、隧道位址、路由及 WARP reserved 位元組；必須明確提供端點連接埠 |
+| `mierus://`、`mieru://` | Mieru v3 簡潔查詢連結（`port`/`protocol` 配對、`mtu`、`multiplexing`、`handshake-mode`、`traffic-pattern`）或完整 Base64 protobuf `ClientConfig` 連結 |
 
 明文 `method:password` userinfo 中的方法本身可以是 Base64，例如 `ss://YWVzLTEyOC1nY20=:password@host:port`。無法得到方法和密碼的 userinfo 會整體當成密碼，方法回退到 `aes-128-gcm`。
 

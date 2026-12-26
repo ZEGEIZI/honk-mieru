@@ -2,7 +2,7 @@
 
 `node { ... }` declares dialable outbounds from share links and assigns each one a stable runtime identity.
 
-If you are authoring share links or proxy chains rather than structured JSON/YAML/TOML input, jump directly to [Share-link schemes](#share-link-schemes), [VLESS](#vless) ([REALITY and Vision](#reality-and-vision)), [WireGuard](#wireguard), or [Proxy chains](#proxy-chains); the [Fields](#fields) section below lists the complete internal Node model.
+If you are authoring share links or proxy chains rather than structured JSON/YAML/TOML input, jump directly to [Share-link schemes](#share-link-schemes), [VLESS](#vless) ([REALITY and Vision](#reality-and-vision)), [WireGuard](#wireguard), [Mieru](#mieru), or [Proxy chains](#proxy-chains); the [Fields](#fields) section below lists the complete internal Node model.
 
 ## Example
 
@@ -77,6 +77,13 @@ Flat structured input requires `name`, `protocol`, `address` and `port`, even wh
 | `wg_reserved` | byte[3]? | null | WARP client identifier; the driver preserves it in header bytes 1–3; all-zero means absent |
 | `wg_allowed_ips` | CIDR string[] | `["0.0.0.0/0", "::/0"]` | Single-peer destination/source prefixes; mask host bits, sort and deduplicate before identity; an explicit empty list rejects |
 | `wg_tcp_congestion_control` | string? | `cubic` (omitted) | Inner TCP congestion control: `cubic` (default, omitted from serialized output) or `bbr` (BBRv3, excluding ECN). WireGuard-only; stripped with a warning on other protocols. Excluded from node identity; changing it replaces the live WireGuard tunnel on hot reload without counting as a node failure. |
+| `mieru_transport` | enum? | `TCP` | Mieru single-binding shorthand transport (`TCP` or `UDP`); ignored when `mieru_port_bindings` is set. |
+| `mieru_port_range` | string? | `null` | Mieru inclusive port range (`"2012-2022"`) shorthand; cannot be combined with `mieru_port_bindings`. |
+| `mieru_port_bindings` | object[] | `[]` | Canonical sorted/merged Mieru `{start, end, transport}` bindings. |
+| `mieru_mtu` | u16? | `1400` | Mieru underlay MTU in `1280..=1500`; excluded from node identity. |
+| `mieru_multiplexing` | enum? | `MULTIPLEXING_LOW` | Mieru session multiplexing level (`MULTIPLEXING_OFF`, `LOW`, `MIDDLE`, `HIGH`). |
+| `mieru_handshake_mode` | enum? | `HANDSHAKE_STANDARD` | Mieru handshake mode (`HANDSHAKE_STANDARD` 1-RTT or `HANDSHAKE_NO_WAIT` 0-RTT). |
+| `mieru_traffic_pattern` | base64 string? | `null` | Optional base64-encoded proto3 `TrafficPattern` (`tcpFragment`, `nonce`, `padding`, `lowEntropy`). |
 | `mark` | u32? | `null` | Structured-model outbound `SO_MARK`; not a dae share-link query. |
 | `tags` | string[] | `[]` | Classification metadata; not a dae share-link query. |
 | `subscription_id` / `group_id` | UUID? | `null` | Import and runtime ownership metadata. |
@@ -318,6 +325,8 @@ For XHTTP, identity also includes the effective TLS/plaintext posture and every 
 For WebSocket, a nonempty canonical header map also joins identity. Header-name casing, insertion order and equal-value aliases do not change it; different values do. An absent or empty map preserves the previous identity.
 
 WireGuard identity includes the normalized endpoint host/port and the decoded private, public and preshared keys. It also includes local tunnel host addresses, reserved bytes, masked/sorted/deduplicated allowed IPs, and effective UDP permission. Numeric endpoint spellings and DNS ASCII case normalize. honk discards a `/length` suffix on a local tunnel address without masking the host bits, so the suffix does not change identity. An all-zero preshared key or reserved value is equivalent to omission. MTU, persistent keepalive and `wg_tcp_congestion_control` are excluded because they tune the same authenticated peer rather than select another dial path. Display names, tags, marks and provenance are also excluded. Other protocols' existing identity rules are unchanged.
+
+Mieru identity includes the normalized host, username, password, canonicalized `mieru_port_bindings` (sorted and merged per transport), `mieru_multiplexing`, `mieru_handshake_mode`, canonical base64 `mieru_traffic_pattern`, and effective UDP permission (`network`). `mieru_mtu` is excluded because it tunes the same authenticated peer rather than selecting another dial path.
 
 Before joining, each raw credential field, each dial-shape field and the effective host escape `\` as `\\` and `|` as `\|`. Joined fingerprints are not escaped again. For nodes accepted by `Config::validate`, different identity fields produce different hash material. This guarantee does not cover nodes rejected by full configuration validation, even if `Node::from_share_link` can derive their IDs.
 
@@ -905,6 +914,24 @@ node {
 }
 ```
 
+## Mieru
+
+honk implements pure-Rust **Mieru v3** aligned with `enfein/mieru` `v3.41.0` (built by default via the `mieru` feature). Both TCP and UDP underlays, port ranges, multiple port bindings, session multiplexing (`MULTIPLEXING_OFF` / `LOW` / `MIDDLE` / `HIGH`), 0-RTT (`HANDSHAKE_NO_WAIT`), full proto3 `TrafficPattern` (`tcpFragment`, `nonce`, `padding`, `lowEntropy` modes 32/40/48/56 with mask rotation), and Full-Cone UDP ASSOCIATE (`SharedSourceOutbound`) are supported.
+
+Both official share-link schemes are accepted:
+
+- `mierus://user:pass@host?profile=...&port=...&protocol=...[#remark]` — repeatable `port` (single port or inclusive `start-end` range) and `protocol` (`TCP` / `UDP`) pairs, plus optional `mtu` (`1280..=1500`), `multiplexing`, `handshake-mode`, and `traffic-pattern` (base64 proto3; literal `+` is preserved). Unknown query keys reject the link.
+- `mieru://<base64-protobuf>[#remark]` — full `ClientConfig` protobuf link selecting `activeProfile` (or the sole profile). Multi-server profiles and profile-embedded `dialer` chains are rejected (use honk [Proxy chains](#proxy-chains) instead).
+
+`Node::to_share_link` exports canonical `mierus://` links and refuses lossy export when UDP is disabled via `network: "tcp"`.
+
+```dae
+node {
+    mieru_tcp: 'mierus://alice:secret@edge.example.com?profile=m1&port=8964&protocol=TCP&multiplexing=MULTIPLEXING_MIDDLE&handshake-mode=HANDSHAKE_NO_WAIT#m1'
+    mieru_udp: 'mierus://alice:secret@edge.example.com?profile=m2&port=2012-2022&protocol=UDP&mtu=1360#m2'
+}
+```
+
 ## Proxy chains
 
 TCP and UDP chains use two to four hops. List the node names from entry to exit, separated by `->`.
@@ -945,10 +972,10 @@ Each hop must name a node. A subscription refresh is rejected if it removes a re
 | Chain position | Supported nodes |
 | --- | --- |
 | Entry | Any supported physical proxy, dialed as usual |
-| Later hops, including the exit | SOCKS5, Shadowsocks, Trojan or VMess without XHTTP, and VLESS without Vision, Encryption, XHTTP, or active TCP multiplexing (H2MUX or Mux.Cool) |
+| Later hops, including the exit | SOCKS5, Shadowsocks, Trojan or VMess without XHTTP, VLESS without Vision, Encryption, XHTTP, or active TCP multiplexing (H2MUX or Mux.Cool), and single-TCP-port Mieru |
 | Later hop over datagrams | Hysteria2, TUIC or Juicity behind a UDP-capable prefix; Hysteria2 port hopping requires multi-target UDP |
 
-AnyTLS and WireGuard are entry-only. VMess and VLESS require a build with `rprx` at any position.
+AnyTLS, WireGuard, and multi-binding / port-range / UDP Mieru are entry-only. VMess and VLESS require a build with `rprx` at any position; Mieru requires a build with `mieru`.
 
 honk resolves the entry server as usual. A later stream server name goes to the preceding proxy. For a later QUIC hop, an application proxy resolves the server name remotely, including on port changes. A WireGuard entry instead requires an IP literal or an explicit address pin. Neither path falls back to local DNS or a direct connection. Later hops refuse hostname-based ECH discovery; static ECH, an IP-literal TLS name and REALITY do not require that lookup.
 
@@ -1010,6 +1037,7 @@ Outside XHTTP, unknown query keys are ignored, so a misspelled key produces no e
 | `juicity://` | Juicity userinfo and shared QUIC/TLS queries |
 | `socks5://` | SOCKS5 userinfo; `socks4://` and `socks4a://` are accepted aliases that still speak SOCKS5, so a SOCKS4-only server does not work |
 | `wireguard://`, `wg://` | Single-peer WireGuard userinfo/query keys, tunnel addresses, routes and WARP reserved bytes; explicit endpoint port required |
+| `mierus://`, `mieru://` | Mieru v3 simple query links (`port`/`protocol` pairs, `mtu`, `multiplexing`, `handshake-mode`, `traffic-pattern`) or full base64-protobuf `ClientConfig` links |
 
 In plain `method:password` userinfo the method may itself be Base64, such as `ss://YWVzLTEyOC1nY20=:password@host:port`. Userinfo that yields no method and password becomes the whole password, and the method falls back to `aes-128-gcm`.
 

@@ -72,6 +72,7 @@ How honk works, by subsystem. / honk 的工作原理，按子系统划分。
 | Outbound stack | [en/design/outbound.md](./en/design/outbound.md) | [zh/design/outbound.md](./zh/design/outbound.md) | [zh-TW/design/outbound.md](./zh-TW/design/outbound.md) |
 | Groups, health, warm-up | [en/design/groups.md](./en/design/groups.md) | [zh/design/groups.md](./zh/design/groups.md) | [zh-TW/design/groups.md](./zh-TW/design/groups.md) |
 | Userspace network stack and WireGuard tunnel | [en/design/netstack.md](./en/design/netstack.md) | [zh/design/netstack.md](./zh/design/netstack.md) | [zh-TW/design/netstack.md](./zh-TW/design/netstack.md) |
+| Mieru fork maintenance and protocol upgrade guide / Mieru 分支维护与协议升级指南 | [en/development/mieru-fork-maintenance.md](./en/development/mieru-fork-maintenance.md) | [zh/development/mieru-fork-maintenance.md](./zh/development/mieru-fork-maintenance.md) | — |
 
 ---
 
