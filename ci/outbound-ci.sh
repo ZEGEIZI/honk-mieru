@@ -21,7 +21,10 @@ cd "$(dirname "$0")/.."
 step() { printf '\n==> %s\n' "$1"; }
 
 step "cargo fmt --check"
-cargo fmt -p honk-outbound -p honk-netstack -- --check
+cargo fmt -p honk-mieru -p honk-outbound -p honk-netstack -- --check
+
+step "cargo clippy -p honk-mieru --all-targets -D warnings"
+cargo clippy -p honk-mieru --all-targets -- -D warnings
 
 step "cargo clippy -p honk-netstack --all-targets -D warnings"
 cargo clippy -p honk-netstack --all-targets -- -D warnings
@@ -29,8 +32,14 @@ cargo clippy -p honk-netstack --all-targets -- -D warnings
 step "cargo clippy --all-targets --no-default-features -D warnings"
 cargo clippy -p honk-outbound --all-targets --no-default-features -- -D warnings
 
-step "cargo clippy --all-targets --no-default-features --features rprx -D warnings"
-cargo clippy -p honk-outbound --all-targets --no-default-features --features rprx -- -D warnings
+step "cargo clippy --all-targets --no-default-features --features mieru -D warnings"
+cargo clippy -p honk-outbound --all-targets --no-default-features --features mieru -- -D warnings
+
+step "cargo clippy --all-targets --no-default-features --features rprx,mieru -D warnings"
+cargo clippy -p honk-outbound --all-targets --no-default-features --features rprx,mieru -- -D warnings
+
+step "cargo test -p honk-mieru"
+cargo test -p honk-mieru
 
 step "cargo test -p honk-config"
 cargo test -p honk-config
@@ -41,8 +50,11 @@ cargo test -p honk-netstack
 step "cargo test -p honk-outbound --no-default-features"
 cargo test -p honk-outbound --no-default-features
 
-step "cargo test -p honk-outbound --no-default-features --features rprx"
-cargo test -p honk-outbound --no-default-features --features rprx
+step "cargo test -p honk-outbound --no-default-features --features mieru"
+cargo test -p honk-outbound --no-default-features --features mieru
+
+step "cargo test -p honk-outbound --no-default-features --features rprx,mieru"
+cargo test -p honk-outbound --no-default-features --features rprx,mieru
 
 if [ "${1:-}" = "--with-e2e-env" ]; then
     if [ -n "${HONK_HY2_SERVER:-}" ]; then

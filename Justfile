@@ -48,7 +48,7 @@ build-musl-native:
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ -z "${HONK_EBPF_PREBUILT_DIR:-}" ]]; then {{just_executable()}} build-ebpf; fi
-    ci/build-musl.sh honk-core --no-default-features --features "ebpf,native-api,rprx,jemalloc"
+    ci/build-musl.sh honk-core --no-default-features --features "ebpf,native-api,rprx,mieru,jemalloc"
 
 # Static musl build of honk-tool for gateway deployment (requires docker or podman).
 build-musl-tool:
@@ -143,6 +143,10 @@ outbound-ci:
 # outbound-ci plus live hysteria2 e2e (needs HONK_HY2_SERVER=...)
 outbound-ci-e2e:
     ci/outbound-ci.sh --with-e2e-env
+
+# Official Go enfein/mieru v3.41.0 loopback wire-interop suite (requires Go toolchain)
+mieru-interop:
+    ci/run-mieru-interop.sh
 
 # DNS subsystem gate (fmt + clippy + runtime/projection/resolver/control/outbound suites)
 dns-ci:
