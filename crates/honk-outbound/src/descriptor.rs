@@ -231,6 +231,17 @@ static DESCRIPTORS: [ProtocolDescriptor; PROTOCOL_COUNT] = [
         generation_runtime: GenerationRuntime::None,
         share_link_schemes: &[],
     },
+    // Mieru owns its generation-scoped TCP/UDP underlay multiplexer; bare-TCP
+    // pooling would bypass the mux and its traffic-pattern / key lifecycle.
+    ProtocolDescriptor {
+        protocol: NodeProtocol::Mieru,
+        supports_udp: |node| node.mieru().unwrap().udp_enabled(),
+        pool_ready_streams: never,
+        pool_bare_tcp: never,
+        supports_warm: pooled_supports_warm,
+        generation_runtime: GenerationRuntime::Mieru,
+        share_link_schemes: &["mierus", "mieru"],
+    },
 ];
 
 /// How a node's UDP leaves: over its own protocol, or tunneled by `exit`,
@@ -314,7 +325,7 @@ fn ss_carrier_index(nodes: &[&Node], packet_chain: bool) -> Option<usize> {
     if carrier == 0 {
         // The physical carrier must honor checked first sends to the first SS server.
         let checked = match entry.protocol() {
-            SS | Socks5 | Hysteria2 | Tuic | Juicity => true,
+            SS | Socks5 | Hysteria2 | Tuic | Juicity | Mieru => true,
             Trojan | VMess => !entry.is_xhttp(),
             VLess => entry.vless().is_some_and(|v| match v.udp_path(port) {
                 Some(Xudp) => true,
@@ -366,7 +377,7 @@ pub fn udp_target_allowed(node: &Node, port: u16) -> bool {
         .is_none_or(|vless| !vless.udp_enabled() || vless.udp_path(port).is_some())
 }
 
-pub(crate) const PROTOCOL_COUNT: usize = 13;
+pub(crate) const PROTOCOL_COUNT: usize = 14;
 
 pub(crate) const fn protocol_index(protocol: NodeProtocol) -> usize {
     match protocol {
@@ -383,6 +394,7 @@ pub(crate) const fn protocol_index(protocol: NodeProtocol) -> usize {
         NodeProtocol::Direct => 10,
         NodeProtocol::Block => 11,
         NodeProtocol::Chain => 12,
+        NodeProtocol::Mieru => 13,
     }
 }
 
@@ -410,6 +422,7 @@ mod tests {
             NodeProtocol::Direct,
             NodeProtocol::Block,
             NodeProtocol::Chain,
+            NodeProtocol::Mieru,
         ] {
             assert_eq!(descriptor(protocol).protocol, protocol);
         }

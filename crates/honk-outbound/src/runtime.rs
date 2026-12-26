@@ -22,6 +22,14 @@ pub use tasks::TaskOwner;
 pub use tasks::TaskScope;
 pub(crate) use tasks::{SharedTask, scope_owner, spawn_joinable, spawn_owned};
 pub use wireguard::WireGuardRuntime;
+#[cfg(feature = "mieru")]
+mod mieru;
+#[cfg(not(feature = "mieru"))]
+mod mieru {
+    pub(super) fn build() -> super::ProtocolRuntime {
+        super::ProtocolRuntime::None
+    }
+}
 #[cfg(feature = "rprx")]
 mod vless;
 #[cfg(not(feature = "rprx"))]
@@ -54,6 +62,8 @@ pub(crate) use admission::{
     capture_dial_scope, start_scoped_dial, try_capture_dial_admission,
 };
 pub use admission::{DialPermit, DialScope};
+#[cfg(feature = "mieru")]
+pub use mieru::MieruRuntime;
 #[cfg(feature = "rprx")]
 pub use vless::VlessRuntime;
 
@@ -75,6 +85,7 @@ pub enum GenerationRuntime {
     Vless,
     Quic,
     WireGuard,
+    Mieru,
 }
 
 impl GenerationRuntime {
@@ -92,6 +103,16 @@ impl GenerationRuntime {
             Self::Quic => ProtocolRuntime::Quic(QuicRuntime::new(metrics_enabled, quality)),
             Self::WireGuard => {
                 ProtocolRuntime::WireGuard(WireGuardRuntime::new(Arc::clone(wireguard)))
+            }
+            Self::Mieru => {
+                #[cfg(feature = "mieru")]
+                {
+                    ProtocolRuntime::Mieru(MieruRuntime::new())
+                }
+                #[cfg(not(feature = "mieru"))]
+                {
+                    mieru::build()
+                }
             }
         }
     }
@@ -113,6 +134,9 @@ pub enum ProtocolRuntime {
     Quic(QuicRuntime),
     /// Slot caching the process-shared WireGuard tunnel for this node.
     WireGuard(WireGuardRuntime),
+    /// Generation-owned Mieru underlay multiplexer slot.
+    #[cfg(feature = "mieru")]
+    Mieru(MieruRuntime),
     /// Entry-first hop runtimes admitted together with this chain.
     Chain(RouteRuntime),
 }
@@ -650,6 +674,14 @@ impl NodeRuntime {
     pub(crate) fn wireguard(&self) -> anyhow::Result<&WireGuardRuntime> {
         let ProtocolRuntime::WireGuard(runtime) = &self.runtime else {
             anyhow::bail!("node '{}' has no WireGuard runtime", self.node.name);
+        };
+        Ok(runtime)
+    }
+
+    #[cfg(feature = "mieru")]
+    pub(crate) fn mieru(&self) -> anyhow::Result<&MieruRuntime> {
+        let ProtocolRuntime::Mieru(runtime) = &self.runtime else {
+            anyhow::bail!("node '{}' has no Mieru runtime", self.node.name);
         };
         Ok(runtime)
     }

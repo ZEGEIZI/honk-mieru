@@ -35,7 +35,8 @@ impl ProxyRegistry {
     }
 
     pub(crate) const fn builtin_protocol_available(protocol: NodeProtocol) -> bool {
-        !matches!(protocol, NodeProtocol::VMess | NodeProtocol::VLess) || cfg!(feature = "rprx")
+        (!matches!(protocol, NodeProtocol::VMess | NodeProtocol::VLess) || cfg!(feature = "rprx"))
+            && (!matches!(protocol, NodeProtocol::Mieru) || cfg!(feature = "mieru"))
     }
 
     pub fn default_resolver() -> anyhow::Result<Self> {

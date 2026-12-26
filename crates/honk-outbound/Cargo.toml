@@ -54,6 +54,8 @@ honk-io.workspace = true
 honk-netstack.workspace = true
 boringtun = { version = "0.7.1", default-features = false }
 ipnet.workspace = true
+# Mieru v3 outbound protocol (pure Rust, optional feature)
+honk-mieru = { workspace = true, optional = true }
 
 [dev-dependencies]
 chrono.workspace = true
@@ -71,10 +73,13 @@ tokio-rustls.workspace = true
 smoltcp.workspace = true
 
 [features]
+default = ["mieru"]
 # VLESS (xtls-rprx-vision flow) / VMess proxy handlers. Off by default:
 # descriptor facts stay unconditional; normal feature-off builds have neither
 # handlers nor VLESS runtime pools/carrier semaphores. Unit backend tests remain.
 rprx = []
+# Mieru v3 proxy handler and generation-owned session multiplexer.
+mieru = ["dep:honk-mieru"]
 socket-protect = []
 quic-test-support = []
 

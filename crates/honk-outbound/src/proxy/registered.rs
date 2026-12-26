@@ -82,7 +82,7 @@ impl ProtocolEntry {
 
 // One catalog supplies construction, capability checks and the concrete receiver of each call.
 macro_rules! catalog {
-    ($emit:ident $args:tt) => { with_rprx!{$emit $args {
+    ($emit:ident $args:tt) => { with_rprx!{with_mieru ($emit $args) {
         Direct => Direct, &super::direct::DirectHandler, [packet probeable];
         Block => Block, &super::block::BlockHandler, [packet probeable];
         Socks5 => Socks5, &super::socks5::Socks5Handler, [packet shared probeable tunneled_tcp];
@@ -98,7 +98,7 @@ macro_rules! catalog {
 #[cfg(feature = "rprx")]
 macro_rules! with_rprx {
     (chain $($code:tt)*) => { $($code)* };
-    ($emit:ident $args:tt {$($rows:tt)*}) => { $emit!{$args {$($rows)*
+    ($next:ident $args:tt {$($rows:tt)*}) => { $next!{$args {$($rows)*
         VLess(backend: Arc<super::vless::VLessHandler>) => VLess, backend.as_ref(), [packet shared probeable warmable tunneled_tcp tunneled_packet];
         VMess => VMess, &super::vmess::VmessHandler, [packet shared warmable probeable tunneled_tcp tunneled_packet tunneled_shared];
     }} };
@@ -106,7 +106,19 @@ macro_rules! with_rprx {
 #[cfg(not(feature = "rprx"))]
 macro_rules! with_rprx {
     (chain $($code:tt)*) => {};
-    ($emit:ident $args:tt $rows:tt) => {
+    ($next:ident $args:tt $rows:tt) => {
+        $next! {$args $rows}
+    };
+}
+#[cfg(feature = "mieru")]
+macro_rules! with_mieru {
+    (($emit:ident $args:tt) {$($rows:tt)*}) => { $emit!{$args {$($rows)*
+        Mieru => Mieru, &super::mieru::MieruHandler, [packet shared probeable warmable tunneled_tcp tunneled_packet tunneled_shared];
+    }} };
+}
+#[cfg(not(feature = "mieru"))]
+macro_rules! with_mieru {
+    (($emit:ident $args:tt) $rows:tt) => {
         $emit! {$args $rows}
     };
 }

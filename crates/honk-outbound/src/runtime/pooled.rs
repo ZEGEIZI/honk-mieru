@@ -3,10 +3,12 @@ use std::sync::Arc;
 use super::{CapturedDialAdmission, NodeRuntime, ProtocolRuntime, WarmRetention};
 
 macro_rules! protocol_pool {
-    ($slot:expr, $v:ident => $vless:expr, $($rest:tt)*) => {
+    ($slot:expr, $v:ident => $vless:expr, $m:ident => $mieru:expr, $($rest:tt)*) => {
         match $slot {
             #[cfg(feature = "rprx")]
             ProtocolRuntime::Vless($v) => $vless,
+            #[cfg(feature = "mieru")]
+            ProtocolRuntime::Mieru($m) => $mieru,
             $($rest)*
         }
     };
@@ -27,7 +29,9 @@ impl NodeRuntime {
         }
         let owner = Arc::new(super::TaskOwner::default());
         super::tasks::sync_scope_owner(Some(Arc::downgrade(&owner)), || {
-            let runtime = protocol_pool!(&self.runtime, v => ProtocolRuntime::Vless(v.private()?),
+            let runtime = protocol_pool!(&self.runtime,
+                v => ProtocolRuntime::Vless(v.private()?),
+                m => ProtocolRuntime::Mieru(m.private()),
                 ProtocolRuntime::AnyTls(v) => ProtocolRuntime::AnyTls(super::AnyTlsRuntime {
                     pool: Arc::new(v.pool.private()?), tls: Default::default(),
                 }),
@@ -56,7 +60,9 @@ impl NodeRuntime {
         if let Some(xhttp) = &self.xhttp {
             xhttp.set_warm_retained(retention != 0);
         }
-        protocol_pool!(&self.runtime, v => v.sync_warm_retention(retention),
+        protocol_pool!(&self.runtime,
+            v => v.sync_warm_retention(retention),
+            m => m.set_warm_retained(retention != 0),
             ProtocolRuntime::AnyTls(v) => { if retention == 0 || was_unretained { v.pool.set_warm_retained(retention != 0); } },
             ProtocolRuntime::WireGuard(v) => v.set_retained(retention != 0),
             ProtocolRuntime::None | ProtocolRuntime::Quic(_) | ProtocolRuntime::Chain(_) => (),
@@ -70,13 +76,19 @@ impl NodeRuntime {
         if let ProtocolRuntime::AnyTls(v) = &self.runtime {
             v.pool.set_dial_admission(admission.clone());
         }
+        #[cfg(feature = "mieru")]
+        if let ProtocolRuntime::Mieru(m) = &self.runtime {
+            m.set_dial_admission(admission.clone());
+        }
     }
 
     pub(super) fn shutdown_pools(&self) {
         if let Some(xhttp) = &self.xhttp {
             xhttp.shutdown();
         }
-        protocol_pool!(&self.runtime, v => v.shutdown(),
+        protocol_pool!(&self.runtime,
+            v => v.shutdown(),
+            m => m.shutdown(),
             ProtocolRuntime::AnyTls(v) => v.pool.shutdown(),
             ProtocolRuntime::WireGuard(v) => v.shutdown(),
             ProtocolRuntime::None | ProtocolRuntime::Quic(_) | ProtocolRuntime::Chain(_) => (),
@@ -94,7 +106,9 @@ impl NodeRuntime {
         if let Some(xhttp) = &self.xhttp {
             xhttp.retire();
         }
-        protocol_pool!(&self.runtime, v => v.retire(),
+        protocol_pool!(&self.runtime,
+            v => v.retire(),
+            m => m.retire(),
             ProtocolRuntime::AnyTls(v) => {v.pool.retire(); v.tls.close();},
             ProtocolRuntime::WireGuard(v) => v.set_retained(false),
             ProtocolRuntime::None | ProtocolRuntime::Quic(_) | ProtocolRuntime::Chain(_) => (),
@@ -102,7 +116,9 @@ impl NodeRuntime {
     }
 
     pub(super) fn pooled_session_count(&self) -> usize {
-        let protocol = protocol_pool!(&self.runtime, v => v.live_session_count(),
+        let protocol = protocol_pool!(&self.runtime,
+            v => v.live_session_count(),
+            m => m.live_underlay_count(),
             ProtocolRuntime::AnyTls(v) => v.pool.live_session_count(),
             _ => 0,
         );
@@ -120,7 +136,9 @@ impl NodeRuntime {
             .iter()
             .flat_map(|x| x.pools())
             .all(|p| p.has_usable_session())
-            && protocol_pool!(&self.runtime, v => v.is_warm_or_stateless_for(_requirement),
+            && protocol_pool!(&self.runtime,
+                v => v.is_warm_or_stateless_for(_requirement),
+                m => m.is_warm(),
                 ProtocolRuntime::AnyTls(v) => v.pool.has_usable_session(),
                 ProtocolRuntime::WireGuard(v) => v.is_warm(),
                 ProtocolRuntime::None | ProtocolRuntime::Quic(_) | ProtocolRuntime::Chain(_) => true,
@@ -290,7 +308,14 @@ impl super::OutboundRuntimeRegistry {
         let protocol = self
             .nodes
             .values()
-            .map(|n| protocol_pool!(&n.runtime, v => v.reap_unretained_idle(), _ => 0))
+            .map(|n| {
+                protocol_pool!(
+                    &n.runtime,
+                    v => v.reap_unretained_idle(),
+                    m => m.reap_unretained_idle(),
+                    _ => 0
+                )
+            })
             .sum::<usize>();
         protocol
             + self

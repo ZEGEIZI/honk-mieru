@@ -8,6 +8,8 @@ mod datagram;
 pub mod direct;
 pub mod hysteria2;
 pub mod juicity;
+#[cfg(feature = "mieru")]
+pub mod mieru;
 pub mod shadowsocks;
 pub mod socks5;
 pub(crate) mod transport;
