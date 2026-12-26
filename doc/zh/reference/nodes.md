@@ -907,7 +907,7 @@ honk 内置纯 Rust 的 **Mieru v3** 客户端协议实现，对齐上游 `enfei
 支持两种官方分享链接格式：
 
 - `mierus://user:pass@host?profile=...&port=...&protocol=...[#remark]`：可重复的 `port`（单端口或 `start-end` 闭区间范围）与 `protocol`（`TCP` / `UDP`）配对，以及可选的 `mtu`（`1280..=1500`）、`multiplexing`、`handshake-mode` 与 `traffic-pattern`（Base64 proto3，保留字面 `+`）。未知查询键会被拒绝。
-- `mieru://<base64-protobuf>[#remark]`：完整 `ClientConfig` protobuf 链接，按 `activeProfile`（或唯一 profile）导入；不支持多服务端配置与内嵌 `dialer`（请改用 honk [链式节点](#链式节点)）。
+- `mieru://<base64-protobuf>[#remark]`：完整 `ClientConfig` protobuf 链接，按 `activeProfile`（或唯一 profile）导入。匹配 `activeProfile` 的配置必须唯一。仅对选中的配置要求单个服务端且不含内嵌 `dialer`。多跳连接请使用 honk [链式节点](#链式节点)。
 
 `Node::to_share_link` 导出规范的 `mierus://` 链接；若通过 `network: "tcp"` 禁用了 UDP，为避免有损导出会拒绝生成链接。
 

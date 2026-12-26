@@ -921,7 +921,7 @@ honk implements pure-Rust **Mieru v3** aligned with `enfein/mieru` `v3.41.0` (bu
 Both official share-link schemes are accepted:
 
 - `mierus://user:pass@host?profile=...&port=...&protocol=...[#remark]` — repeatable `port` (single port or inclusive `start-end` range) and `protocol` (`TCP` / `UDP`) pairs, plus optional `mtu` (`1280..=1500`), `multiplexing`, `handshake-mode`, and `traffic-pattern` (base64 proto3; literal `+` is preserved). Unknown query keys reject the link.
-- `mieru://<base64-protobuf>[#remark]` — full `ClientConfig` protobuf link selecting `activeProfile` (or the sole profile). Multi-server profiles and profile-embedded `dialer` chains are rejected (use honk [Proxy chains](#proxy-chains) instead).
+- `mieru://<base64-protobuf>[#remark]` — full `ClientConfig` protobuf link selecting `activeProfile` (or the sole profile). Only the selected profile must use one server and omit an embedded `dialer`. Multiple matches for `activeProfile` are rejected. Use honk [Proxy chains](#proxy-chains) for multi-hop connections.
 
 `Node::to_share_link` exports canonical `mierus://` links and refuses lossy export when UDP is disabled via `network: "tcp"`.
 

@@ -906,7 +906,7 @@ honk 內建純 Rust 的 **Mieru v3** 用戶端協定實作，對齊上游 `enfei
 支援兩種官方分享連結格式：
 
 - `mierus://user:pass@host?profile=...&port=...&protocol=...[#remark]`：可重複的 `port`（單一連接埠或 `start-end` 閉區間範圍）與 `protocol`（`TCP` / `UDP`）配對，以及可選的 `mtu`（`1280..=1500`）、`multiplexing`、`handshake-mode` 與 `traffic-pattern`（Base64 proto3，保留字面 `+`）。未知查詢鍵會遭拒。
-- `mieru://<base64-protobuf>[#remark]`：完整 `ClientConfig` protobuf 連結，依 `activeProfile`（或唯一設定檔）匯入；不支援多伺服器設定與內嵌 `dialer`（請改用 honk [鏈式節點](#鏈式節點)）。
+- `mieru://<base64-protobuf>[#remark]`：完整 `ClientConfig` protobuf 連結，依 `activeProfile`（或唯一設定檔）匯入。符合 `activeProfile` 的設定檔必須唯一。僅要求選取的設定檔使用單一伺服器且不含內嵌 `dialer`。多跳連線請使用 honk [鏈式節點](#鏈式節點)。
 
 `Node::to_share_link` 匯出規範的 `mierus://` 連結；若透過 `network: "tcp"` 停用 UDP，為避免有損匯出會拒絕產生連結。
 

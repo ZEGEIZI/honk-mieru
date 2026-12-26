@@ -35,6 +35,7 @@ pub(super) fn parse_simple(
         .to_owned();
 
     let mut profile_name = None::<String>;
+    let mut remark = None;
     let mut ports = Vec::<String>::new();
     let mut protocols = Vec::<String>::new();
     let mut mtu = MIERU_DEFAULT_MTU;
@@ -129,11 +130,8 @@ pub(super) fn parse_simple(
                 }
             }
             "remark" => {
-                if profile_name.is_none() {
-                    let value = decode_form()?;
-                    if !value.is_empty() {
-                        profile_name = Some(value);
-                    }
+                if remark.is_none() {
+                    remark = Some(decode_form()?).filter(|s| !s.is_empty());
                 }
             }
             _ => {
@@ -195,6 +193,7 @@ pub(super) fn parse_simple(
         .map(super::percent_decode_str)
         .filter(|n| !n.is_empty())
         .or(profile_name)
+        .or(remark)
         .unwrap_or_else(|| format!("mierus-{host}"));
     let address = if host.parse::<std::net::Ipv6Addr>().is_ok() {
         format!("[{host}]:{primary_port}")

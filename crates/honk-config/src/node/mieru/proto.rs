@@ -279,7 +279,7 @@ pub fn decode_client_config_base64(payload: &str) -> Result<DecodedClientProfile
     while !r.is_empty() {
         let (field, wire) = r.read_tag()?;
         match (field, wire) {
-            (1, 2) => profiles.push(decode_profile(r.read_bytes()?)?),
+            (1, 2) => profiles.push(r.read_bytes()?),
             (2, 2) => active_profile = Some(r.read_string()?),
             _ => r.skip(wire)?,
         }
@@ -287,16 +287,34 @@ pub fn decode_client_config_base64(payload: &str) -> Result<DecodedClientProfile
     if profiles.is_empty() {
         return Err("mieru:// configuration has no client profiles");
     }
-    if let Some(active) = active_profile.filter(|s| !s.is_empty()) {
-        profiles
-            .into_iter()
-            .find(|p| p.profile_name == active)
-            .ok_or("mieru:// activeProfile does not match any profile")
-    } else if profiles.len() == 1 {
-        Ok(profiles.remove(0))
-    } else {
-        Err("mieru:// configuration has multiple profiles without activeProfile")
+    let Some(active) = active_profile.filter(|s| !s.is_empty()) else {
+        return match profiles.as_slice() {
+            [only] => decode_profile(only),
+            _ => Err("mieru:// configuration has multiple profiles without activeProfile"),
+        };
+    };
+    // Unsupported options in an inactive profile do not affect the selected endpoint.
+    let mut selected = None;
+    for profile in profiles {
+        if profile_name(profile)? == active && selected.replace(profile).is_some() {
+            return Err("mieru:// activeProfile matches multiple profiles");
+        }
     }
+    decode_profile(selected.ok_or("mieru:// activeProfile does not match any profile")?)
+}
+
+fn profile_name(data: &[u8]) -> Result<&str, &'static str> {
+    let mut r = ProtoReader(data);
+    let mut name = "";
+    while !r.is_empty() {
+        match r.read_tag()? {
+            (1, 2) => {
+                name = std::str::from_utf8(r.read_bytes()?).map_err(|_| "non-UTF8 proto3 string")?
+            }
+            (_, wire) => r.skip(wire)?,
+        }
+    }
+    Ok(name)
 }
 
 fn decode_profile(data: &[u8]) -> Result<DecodedClientProfile, &'static str> {

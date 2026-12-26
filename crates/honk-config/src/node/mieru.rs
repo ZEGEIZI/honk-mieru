@@ -119,6 +119,10 @@ pub fn parse_mieru_port_spec(spec: &str) -> Result<(u16, u16), &'static str> {
 
 /// Sort and merge overlapping or adjacent port ranges per transport.
 pub fn canonicalize_mieru_port_bindings(bindings: &mut Vec<MieruPortBinding>) {
+    // Preserve malformed ranges for check(), even when a valid range contains them.
+    if bindings.iter().any(|b| b.start == 0 || b.start > b.end) {
+        return;
+    }
     bindings.sort_unstable_by_key(|b| (b.transport, b.start, b.end));
     let mut merged: Vec<MieruPortBinding> = Vec::with_capacity(bindings.len());
     for b in bindings.drain(..) {

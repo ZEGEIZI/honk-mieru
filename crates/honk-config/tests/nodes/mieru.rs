@@ -491,3 +491,73 @@ fn mieru_chain_entry_and_exit_eligibility() {
         assert_eq!(err.diagnostic.code, "unsupported-chain-hop");
     }
 }
+
+#[test]
+fn mieru_reversed_binding_cannot_hide_inside_a_valid_range() {
+    let mut value = json!({
+        "name":"ranges","protocol":"mieru","host":"edge.example","port":100,
+        "address":"edge.example:100","username":"user","password":"pass",
+        "mieru_port_bindings":[
+            {"start":100,"end":200,"transport":"TCP"},
+            {"start":150,"end":180,"transport":"TCP"}
+        ]
+    });
+    let valid: Node = serde_json::from_value(value.clone()).unwrap();
+    assert_eq!(valid.mieru().unwrap().port_bindings.len(), 1);
+    value["mieru_port_bindings"][1]["end"] = json!(110);
+    assert!(serde_json::from_value::<Node>(value).is_err());
+}
+
+#[test]
+fn mierus_profile_takes_precedence_over_remark_in_either_order() {
+    let base = "mierus://user:pass@edge.example?port=443&protocol=TCP";
+    for (suffix, expected) in [
+        ("remark=fallback&profile=chosen", "chosen"),
+        ("profile=chosen&remark=fallback", "chosen"),
+        ("remark=fallback", "fallback"),
+        ("remark=fallback&profile=chosen#label", "label"),
+    ] {
+        assert_eq!(
+            Node::from_share_link(&format!("{base}&{suffix}"))
+                .unwrap()
+                .name,
+            expected
+        );
+    }
+    assert!(Node::from_share_link(&format!("{base}&profile=a&profile=b")).is_err());
+}
+
+#[test]
+fn mieru_full_link_validates_only_the_unique_selected_profile() {
+    let profile = |name, dialer| {
+        encode_pb_profile(
+            name,
+            "user",
+            "pass",
+            "edge.example",
+            &[(Some(443), None, 2)],
+            None,
+            None,
+            None,
+            None,
+            false,
+            dialer,
+        )
+    };
+    let selected = profile("primary", false);
+    let backup = profile("other", true);
+    let link = |profiles: &[&[u8]], name: &str| {
+        let mut cfg = Vec::new();
+        push_len_field(&mut cfg, 2, name.as_bytes());
+        for p in profiles {
+            push_len_field(&mut cfg, 1, p);
+        }
+        Node::from_share_link(&format!("mieru://{}", STANDARD.encode(cfg)))
+    };
+    let node = link(&[&selected], "primary").unwrap();
+    assert_eq!(link(&[&backup, &selected], "primary").unwrap().id, node.id);
+    assert!(link(&[&selected, &backup], "other").is_err());
+    assert!(link(&[&selected, &backup], "missing").is_err());
+    assert!(link(&[&selected, &selected], "primary").is_err());
+    assert!(link(&[&selected, &backup], "").is_err());
+}
