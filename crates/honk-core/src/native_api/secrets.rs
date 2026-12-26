@@ -71,6 +71,7 @@ pub(super) fn visit_node_credentials<'a>(node: &'a Node, mut visit: impl FnMut(C
         OutboundConfig::Tuic(o) => [o.uuid.as_deref(), o.password.as_deref()],
         OutboundConfig::Juicity(o) => [o.uuid.as_deref(), o.password.as_deref()],
         OutboundConfig::AnyTls(o) => [o.password.as_deref(), None],
+        OutboundConfig::Mieru(o) => [o.username.as_deref(), o.password.as_deref()],
         OutboundConfig::WireGuard(o) => {
             for key in [&o.private_key, &o.public_key, &o.preshared_key]
                 .into_iter()
@@ -431,5 +432,19 @@ mod tests {
         assert!(!overlapping.more_in("ababababab", "abababab"));
         let short = ListenerSecrets::new(&[], "short");
         assert!(!short.more_in("", "short short"));
+    }
+
+    #[test]
+    fn mieru_credentials_are_collected_by_credential_matcher() {
+        let node = Node::from_share_link(
+            "mierus://mieru-secret-user:mieru-secret-pass@edge.example?port=8964&protocol=TCP#node",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        config.nodes.push(node);
+        let matcher = CredentialMatcher::from_configs(&[&config]);
+        assert!(matcher.is_match("mieru-secret-user"));
+        assert!(matcher.is_match("mieru-secret-pass"));
+        assert!(!matcher.is_match("ordinary-node-name"));
     }
 }

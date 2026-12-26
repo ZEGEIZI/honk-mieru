@@ -20,6 +20,7 @@ use crate::subscription::clash::{
 use crate::subscription::{AdmissionError, AdmissionField as At, physical_draft, requires_tls};
 
 mod ech;
+mod mieru;
 
 pub(super) fn normalize(value: Value) -> NodeResult {
     let Value::Mapping(mut s) = value else {
@@ -39,6 +40,7 @@ pub(super) fn normalize(value: Value) -> NodeResult {
         "juicity" => NodeProtocol::Juicity,
         "anytls" => NodeProtocol::AnyTLS,
         "wireguard" => NodeProtocol::WireGuard,
+        "mieru" => NodeProtocol::Mieru,
         "selector" | "urltest" | "direct" | "block" | "dns" => {
             return Err(EntryIssue::Profile("sing-box non-proxy profile outbound"));
         }
@@ -70,6 +72,9 @@ pub(super) fn normalize(value: Value) -> NodeResult {
     };
     if protocol == NodeProtocol::WireGuard {
         return wireguard_draft(s, name, server, port);
+    }
+    if protocol == NodeProtocol::Mieru {
+        return mieru::parse(s, name, server, port);
     }
     let mut errors = AdmissionError::default();
     let mut out = OutboundConfig::from_protocol(protocol);
@@ -277,6 +282,7 @@ pub(super) fn normalize(value: Value) -> NodeResult {
             )?;
         }
         OutboundConfig::WireGuard(_)
+        | OutboundConfig::Mieru(_)
         | OutboundConfig::Direct
         | OutboundConfig::Block
         | OutboundConfig::Chain(_) => unreachable!(),

@@ -431,6 +431,7 @@ fn clash_protocol_type(protocol: NodeProtocol) -> &'static str {
         NodeProtocol::Juicity => "Juicity",
         NodeProtocol::AnyTLS => "AnyTLS",
         NodeProtocol::WireGuard => "WireGuard",
+        NodeProtocol::Mieru => "Mieru",
         NodeProtocol::Direct => "Direct",
         NodeProtocol::Block => "Reject",
         NodeProtocol::Chain => "Chain",
@@ -1960,5 +1961,10 @@ mod sampler_tests {
             .await
             .expect("replacement sampler frame")
             .unwrap();
+    }
+
+    #[test]
+    fn clash_protocol_type_reports_mieru() {
+        assert_eq!(clash_protocol_type(NodeProtocol::Mieru), "Mieru");
     }
 }

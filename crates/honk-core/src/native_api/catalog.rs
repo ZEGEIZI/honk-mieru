@@ -185,7 +185,9 @@ fn node_row<'a>(
         NodeProtocol::Trojan | NodeProtocol::VMess | NodeProtocol::VLess => {
             endpoint(node.tls().is_some_and(TlsOptions::is_secure))
         }
-        NodeProtocol::SS | NodeProtocol::Socks5 | NodeProtocol::WireGuard => endpoint(false),
+        NodeProtocol::SS | NodeProtocol::Socks5 | NodeProtocol::WireGuard | NodeProtocol::Mieru => {
+            endpoint(false)
+        }
     };
     NodeRow {
         id: node.id,

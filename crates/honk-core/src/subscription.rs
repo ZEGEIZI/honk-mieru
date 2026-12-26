@@ -90,6 +90,10 @@ fn finish_import(
                 config.check().map_err(|(_, reason)| (None, reason))?;
                 return Ok(());
             }
+            if let Some(config) = node.mieru() {
+                config.check().map_err(|(_, reason)| (None, reason))?;
+                return Ok(());
+            }
             let (password, cipher) = match &node.outbound {
                 OutboundConfig::Shadowsocks(c) => (Some(&c.password), Some(&c.encryption)),
                 OutboundConfig::Trojan(c) => (Some(&c.password), None),

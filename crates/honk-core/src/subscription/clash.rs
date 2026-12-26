@@ -1,6 +1,7 @@
 //! Read original Clash and Mihomo proxy entries.
 
 pub(super) mod fields;
+pub(super) mod mieru;
 pub(super) mod options;
 pub(super) mod wireguard;
 mod xhttp;
@@ -345,6 +346,7 @@ fn apply_protocol(mapping: &Mapping, node: &mut Node) -> Result<(), &'static str
                 yaml_duration_alias(mapping, &["idle-session-timeout", "idle_session_timeout"])?;
         }
         OutboundConfig::WireGuard(_) => unreachable!("WireGuard has a dedicated record adapter"),
+        OutboundConfig::Mieru(_) => unreachable!("Mieru has a dedicated record adapter"),
         OutboundConfig::Direct | OutboundConfig::Block | OutboundConfig::Chain(_) => {
             unreachable!()
         }
@@ -651,6 +653,12 @@ pub(super) fn parse_clash_proxy(
             wireguard::parse(mapping).map_err(entry_error)?,
             subscription_id,
         );
+    }
+    if yaml_value(mapping, "type")
+        .and_then(serde_yaml::Value::as_str)
+        .is_some_and(|protocol| protocol.eq_ignore_ascii_case("mieru"))
+    {
+        return finish_import(mieru::parse(mapping).map_err(entry_error)?, subscription_id);
     }
     let ProxySource {
         protocol,

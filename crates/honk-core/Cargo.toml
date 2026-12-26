@@ -21,7 +21,7 @@ honk-matcher.workspace = true
 honk-ebpf-common = { workspace = true, default-features = false }
 honk-datapath.workspace = true
 honk-netstack.workspace = true
-honk-outbound.workspace = true
+honk-outbound = { workspace = true, default-features = false }
 honk-nfqueue = { workspace = true, optional = true }
 
 # eBPF (optional; enable with the `ebpf` feature)
@@ -132,7 +132,7 @@ aya-ebpf-bindings.workspace = true
 honk-io = { workspace = true, features = ["uring-test-support"] }
 
 [features]
-default = ["clash-api", "jemalloc", "rprx"]
+default = ["clash-api", "jemalloc", "rprx", "mieru"]
 # Backward-compatible full Linux datapath, including traditional TC and NFQUEUE.
 ebpf = ["legacy-tc"]
 legacy-tc = ["packet-ebpf", "dep:honk-nfqueue", "dep:aya-log"]
@@ -148,6 +148,8 @@ jemalloc = ["dep:tikv-jemallocator"]
 jemalloc-stats = ["jemalloc", "tikv-jemallocator/stats"]
 # VLESS / VMess proxy handlers (xtls-rprx-vision flow support)
 rprx = ["honk-outbound/rprx"]
+# Mieru v3 proxy handler
+mieru = ["honk-outbound/mieru"]
 # Compile optional client DNS syslog auditing.
 dns-syslog = []
 socket-protect = ["honk-outbound/socket-protect"]
@@ -164,7 +166,7 @@ brotli = { workspace = true, optional = true }
 flate2 = { workspace = true, optional = true }
 
 [dev-dependencies]
-honk-outbound = { workspace = true, features = ["quic-test-support"] }
+honk-outbound = { workspace = true, default-features = false, features = ["quic-test-support"] }
 # Independent Shadowsocks AEAD key schedule in the full-cone fixtures.
 md-5.workspace = true
 sha1.workspace = true

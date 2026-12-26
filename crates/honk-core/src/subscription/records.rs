@@ -343,7 +343,8 @@ fn normalize_protocol(
         OutboundConfig::Direct
         | OutboundConfig::Block
         | OutboundConfig::Chain(_)
-        | OutboundConfig::WireGuard(_) => return Err("record protocol is unsupported"),
+        | OutboundConfig::WireGuard(_)
+        | OutboundConfig::Mieru(_) => return Err("record protocol is unsupported"),
     }
     if protocol.capabilities().quic {
         let congestion = nonblank(take_option(
