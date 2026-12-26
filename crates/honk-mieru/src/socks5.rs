@@ -5,7 +5,8 @@
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::pin::Pin;
-use std::task::{Context, Poll};
+use std::sync::Arc;
+use std::task::{Context, Poll, Wake, Waker};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 
@@ -263,8 +264,8 @@ pub struct EarlyStream<S> {
     inner: S,
     pending_req: Option<Vec<u8>>,
     request_flushed: bool,
-    opening_reader: Option<std::task::Waker>,
-    opening_writer: Option<std::task::Waker>,
+    opening_reader: Option<Waker>,
+    opening_writer: Option<Waker>,
     resp_state: RespReadState,
 }
 
@@ -299,15 +300,40 @@ impl<S> EarlyStream<S> {
     }
 }
 
+struct WakeBoth(Waker, Waker);
+
+impl Wake for WakeBoth {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.0.wake_by_ref();
+        self.1.wake_by_ref();
+    }
+}
+
 impl<S: AsyncRead + AsyncWrite + Unpin> EarlyStream<S> {
     // Either half of a split stream may drive the initial write and flush.
-    // The carrier retains only its latest writer waker, so wake the other half
-    // when the opening operation makes progress.
+    // A carrier may keep only its last writer waker. Register both tasks when
+    // they contend so cancelling the latest poll cannot strand the other half.
     fn poll_open(&mut self, cx: &mut Context<'_>, write: Option<&[u8]>) -> Poll<io::Result<usize>> {
         if self.request_flushed {
             return Poll::Ready(Ok(0));
         }
-        let result = self.poll_request(cx, write.unwrap_or_default());
+        let waiting = if write.is_some() {
+            &self.opening_reader
+        } else {
+            &self.opening_writer
+        };
+        let buf = write.unwrap_or_default();
+        let result = match waiting {
+            Some(other) if !other.will_wake(cx.waker()) => {
+                let both = Waker::from(Arc::new(WakeBoth(cx.waker().clone(), other.clone())));
+                self.poll_request(&mut Context::from_waker(&both), buf)
+            }
+            _ => self.poll_request(cx, buf),
+        };
         let (caller, other) = if write.is_some() {
             (&mut self.opening_writer, &mut self.opening_reader)
         } else {
@@ -541,6 +567,48 @@ mod tests {
                 .unwrap();
             assert_eq!(read.await.unwrap(), 42);
             write.await.unwrap();
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), exchange)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_writer_cannot_strand_the_opening_reader() {
+        let (io, mut peer) = tokio::io::duplex(1);
+        let (mut reader, mut writer) = tokio::io::split(EarlyStream::new(io, b"HEAD".to_vec()));
+        let exchange = async {
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let read = tokio::spawn(async move {
+                std::future::poll_fn(|cx| {
+                    let mut byte = [0; 1];
+                    assert!(
+                        Pin::new(&mut reader)
+                            .poll_read(cx, &mut ReadBuf::new(&mut byte))
+                            .is_pending()
+                    );
+                    Poll::Ready(())
+                })
+                .await;
+                started.send(()).unwrap();
+                reader.read_u8().await.unwrap()
+            });
+            ready.await.unwrap();
+            let write = tokio::spawn(async move {
+                std::future::poll_fn(|cx| {
+                    assert!(Pin::new(&mut writer).poll_write(cx, b"x").is_pending());
+                    Poll::Ready(())
+                })
+                .await;
+            });
+            write.await.unwrap();
+            let mut received = [0; 4];
+            peer.read_exact(&mut received).await.unwrap();
+            assert_eq!(&received, b"HEAD");
+            peer.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80, 42])
+                .await
+                .unwrap();
+            assert_eq!(read.await.unwrap(), 42);
         };
         tokio::time::timeout(std::time::Duration::from_secs(2), exchange)
             .await
