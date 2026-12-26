@@ -262,10 +262,9 @@ pub fn try_decode_udp_associate_frame(buf: &[u8]) -> Result<Option<(TargetAddr, 
 pub struct EarlyStream<S> {
     inner: S,
     pending_req: Option<Vec<u8>>,
-    /// Coalesced `[socks5_req || first_write]` in progress if partially written.
-    write_buf: Vec<u8>,
-    write_offset: usize,
-    first_app_len: usize,
+    request_flushed: bool,
+    opening_reader: Option<std::task::Waker>,
+    opening_writer: Option<std::task::Waker>,
     resp_state: RespReadState,
 }
 
@@ -281,9 +280,9 @@ impl<S> EarlyStream<S> {
         Self {
             inner,
             pending_req: Some(encoded_socks5_req),
-            write_buf: Vec::new(),
-            write_offset: 0,
-            first_app_len: 0,
+            request_flushed: false,
+            opening_reader: None,
+            opening_writer: None,
             resp_state: RespReadState::Header {
                 buf: [0; 4],
                 pos: 0,
@@ -292,7 +291,7 @@ impl<S> EarlyStream<S> {
     }
 
     pub fn request_sent(&self) -> bool {
-        self.pending_req.is_none() && self.write_offset >= self.write_buf.len()
+        self.request_flushed
     }
 
     pub fn response_confirmed(&self) -> bool {
@@ -301,23 +300,54 @@ impl<S> EarlyStream<S> {
 }
 
 impl<S: AsyncRead + AsyncWrite + Unpin> EarlyStream<S> {
-    fn poll_flush_pending_write(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        while self.write_offset < self.write_buf.len() {
-            match Pin::new(&mut self.inner).poll_write(cx, &self.write_buf[self.write_offset..]) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                Poll::Ready(Ok(0)) => {
-                    return Poll::Ready(Err(io::Error::new(
-                        io::ErrorKind::WriteZero,
-                        "failed to write 0-RTT handshake request",
-                    )));
-                }
-                Poll::Ready(Ok(n)) => self.write_offset += n,
+    // Either half of a split stream may drive the initial write and flush.
+    // The carrier retains only its latest writer waker, so wake the other half
+    // when the opening operation makes progress.
+    fn poll_open(&mut self, cx: &mut Context<'_>, write: Option<&[u8]>) -> Poll<io::Result<usize>> {
+        if self.request_flushed {
+            return Poll::Ready(Ok(0));
+        }
+        let result = self.poll_request(cx, write.unwrap_or_default());
+        let (caller, other) = if write.is_some() {
+            (&mut self.opening_writer, &mut self.opening_reader)
+        } else {
+            (&mut self.opening_reader, &mut self.opening_writer)
+        };
+        if result.is_pending() {
+            *caller = Some(cx.waker().clone());
+        } else {
+            *caller = None;
+            if let Some(waker) = other.take() {
+                waker.wake();
             }
         }
-        self.write_buf.clear();
-        self.write_offset = 0;
-        Poll::Ready(Ok(()))
+        result
+    }
+
+    fn poll_request(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        while let Some(req) = &mut self.pending_req {
+            let header = req.len();
+            let room = crate::protocol::segment::MAX_PDU.saturating_sub(header);
+            req.extend_from_slice(&buf[..buf.len().min(room)]);
+            let result = Pin::new(&mut self.inner).poll_write(cx, req);
+            // A Pending write may be cancelled or retried with a different buffer.
+            req.truncate(header);
+            let written = std::task::ready!(result)?;
+            if written == 0 {
+                return Poll::Ready(Err(io::ErrorKind::WriteZero.into()));
+            }
+            if written < header {
+                req.drain(..written);
+                continue;
+            }
+            self.pending_req = None;
+            if written > header {
+                return Poll::Ready(Ok(written - header));
+            }
+        }
+        std::task::ready!(Pin::new(&mut self.inner).poll_flush(cx))?;
+        self.request_flushed = true;
+        Poll::Ready(Ok(0))
     }
 }
 
@@ -327,49 +357,22 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncWrite for EarlyStream<S> {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        if let Some(req) = self.pending_req.take() {
-            let mut combined = Vec::with_capacity(req.len() + buf.len());
-            combined.extend_from_slice(&req);
-            combined.extend_from_slice(buf);
-            self.write_buf = combined;
-            self.write_offset = 0;
-            self.first_app_len = buf.len();
+        let written = std::task::ready!(self.poll_open(cx, Some(buf)))?;
+        if written != 0 || buf.is_empty() {
+            return Poll::Ready(Ok(written));
         }
-
-        if !self.write_buf.is_empty() {
-            match self.poll_flush_pending_write(cx) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                Poll::Ready(Ok(())) => {
-                    let reported = self.first_app_len;
-                    self.first_app_len = 0;
-                    if reported > 0 {
-                        return Poll::Ready(Ok(reported));
-                    }
-                }
-            }
-        }
-
         Pin::new(&mut self.inner).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        if let Some(req) = self.pending_req.take() {
-            self.write_buf = req;
-            self.write_offset = 0;
-            self.first_app_len = 0;
+        if self.request_flushed {
+            return Pin::new(&mut self.inner).poll_flush(cx);
         }
-        if !self.write_buf.is_empty() {
-            match self.poll_flush_pending_write(cx) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                Poll::Ready(Ok(())) => {}
-            }
-        }
-        Pin::new(&mut self.inner).poll_flush(cx)
+        self.poll_open(cx, Some(&[])).map_ok(|_| ())
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        std::task::ready!(self.poll_open(cx, Some(&[])))?;
         Pin::new(&mut self.inner).poll_shutdown(cx)
     }
 }
@@ -381,19 +384,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for EarlyStream<S> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        // Server-speaks-first fallback: if caller reads before writing, send the SOCKS5 request now.
-        if let Some(req) = this.pending_req.take() {
-            this.write_buf = req;
-            this.write_offset = 0;
-            this.first_app_len = 0;
-        }
-        if !this.write_buf.is_empty() {
-            match this.poll_flush_pending_write(cx) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                Poll::Ready(Ok(())) => {}
-            }
-        }
+        std::task::ready!(this.poll_open(cx, None))?;
 
         loop {
             match &mut this.resp_state {
@@ -494,11 +485,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRead for EarlyStream<S> {
                             }
                         }
                     }
-                    let reply = *reply;
-                    this.resp_state = RespReadState::Done;
-                    if reply != SOCKS5_REPLY_SUCCESS {
-                        return Poll::Ready(Err(MieruError::Socks5Reply(reply).into_io_error()));
+                    if *reply != SOCKS5_REPLY_SUCCESS {
+                        return Poll::Ready(Err(MieruError::Socks5Reply(*reply).into_io_error()));
                     }
+                    this.resp_state = RespReadState::Done;
                 }
             }
         }
@@ -531,6 +521,80 @@ mod tests {
             assert_eq!(consumed, wire.len());
             assert_eq!(decoded_peer, target);
             assert_eq!(decoded_payload, payload);
+        }
+    }
+
+    #[tokio::test]
+    async fn split_handshake_wakes_both_halves_under_backpressure() {
+        let (io, mut peer) = tokio::io::duplex(1);
+        let (mut reader, mut writer) = tokio::io::split(EarlyStream::new(io, b"HEAD".to_vec()));
+        let exchange = async {
+            let read = tokio::spawn(async move { reader.read_u8().await.unwrap() });
+            tokio::task::yield_now().await;
+            let write = tokio::spawn(async move { writer.write_all(b"x").await.unwrap() });
+            tokio::task::yield_now().await;
+            let mut received = [0; 5];
+            peer.read_exact(&mut received).await.unwrap();
+            assert_eq!(&received, b"HEADx");
+            peer.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80, 42])
+                .await
+                .unwrap();
+            assert_eq!(read.await.unwrap(), 42);
+            write.await.unwrap();
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(2), exchange)
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_first_write_cannot_send_stale_application_bytes() {
+        let (io, mut peer) = tokio::io::duplex(4);
+        let mut stream = EarlyStream::new(io, b"HEAD".to_vec());
+        assert!(
+            Pin::new(&mut stream)
+                .poll_write(&mut Context::from_waker(std::task::Waker::noop()), b"old")
+                .is_pending()
+        );
+        let mut header = [0; 4];
+        peer.read_exact(&mut header).await.unwrap();
+        assert_eq!(&header, b"HEAD");
+        assert_eq!(stream.write(b"x").await.unwrap(), 1);
+        assert_eq!(peer.read_u8().await.unwrap(), b'x');
+    }
+
+    #[tokio::test]
+    async fn first_write_reports_only_accepted_application_bytes() {
+        let (io, mut peer) = tokio::io::duplex(6);
+        let mut stream = EarlyStream::new(io, b"HEAD".to_vec());
+        let written = Pin::new(&mut stream)
+            .poll_write(&mut Context::from_waker(std::task::Waker::noop()), b"data");
+        assert!(matches!(written, Poll::Ready(Ok(2))));
+        assert!(!stream.request_sent());
+        stream.flush().await.unwrap();
+        assert!(stream.request_sent());
+        let mut received = [0; 6];
+        peer.read_exact(&mut received).await.unwrap();
+        assert_eq!(&received, b"HEADda");
+        stream.write_all(b"ta").await.unwrap();
+        peer.read_exact(&mut received[..2]).await.unwrap();
+        assert_eq!(&received[..2], b"ta");
+    }
+
+    #[tokio::test]
+    async fn refused_target_never_confirms_or_delivers_application_bytes() {
+        let (io, mut peer) = tokio::io::duplex(64);
+        let mut stream = EarlyStream::new(io, b"HEAD".to_vec());
+        peer.write_all(&[5, 5, 0, 1, 127, 0, 0, 1, 0, 80, 42])
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let error = stream.read_u8().await.unwrap_err();
+            assert!(matches!(
+                error.get_ref().and_then(|e| e.downcast_ref::<MieruError>()),
+                Some(MieruError::Socks5Reply(5))
+            ));
+            assert!(!stream.response_confirmed());
         }
     }
 
