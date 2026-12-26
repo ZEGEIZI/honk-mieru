@@ -180,3 +180,30 @@ fn sing_box_mieru_subscription_parses_and_rejects_incompatible_fields() {
         }]
     );
 }
+
+#[test]
+fn clash_mieru_binding_aliases_agree_after_normalization() {
+    let sub = Subscription {
+        sub_type: SubscriptionType::Clash,
+        ..Default::default()
+    };
+    let nodes = parse_subscription_content(&sub, r#"
+proxies:
+  - {name: good, type: mieru, server: a.example, username: u, password: p, port-bindings: [{port: 80, protocol: TCP}, {port: 81, protocol: TCP}], port_bindings: [{port_range: '80-81', transport: tcp}]}
+  - {name: missing, type: mieru, server: b.example, username: u, password: p, port-bindings: null, port_bindings: [{port: 82, protocol: UDP}]}
+  - {name: conflict, type: mieru, server: c.example, username: u, password: p, port-bindings: [{port: 83, protocol: TCP}], port_bindings: [{port: 84, protocol: TCP}]}
+"#).unwrap();
+    assert_eq!(nodes.iter().map(|n| n.port).collect::<Vec<_>>(), [80, 82]);
+}
+
+#[test]
+fn sing_box_mieru_range_aliases_agree_after_parsing() {
+    let nodes = parse_subscription_content(&Subscription::default(), r#"{
+      "outbounds": [
+        {"type":"mieru","tag":"good","server":"a.example","username":"u","password":"p","server_port_range":"80","port_range":"80-80"},
+        {"type":"mieru","tag":"empty","server":"b.example","username":"u","password":"p","server_port_range":"","port_range":"82-83"},
+        {"type":"mieru","tag":"conflict","server":"c.example","username":"u","password":"p","server_port_range":"84-85","port_range":"86-87"}
+      ]
+    }"#).unwrap();
+    assert_eq!(nodes.iter().map(|n| n.port).collect::<Vec<_>>(), [80, 82]);
+}

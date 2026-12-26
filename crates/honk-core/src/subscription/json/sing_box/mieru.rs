@@ -4,12 +4,12 @@ use std::str::FromStr;
 
 use honk_config::node::{
     MIERU_DEFAULT_MTU, MieruConfig, MieruHandshakeMode, MieruMultiplexing, MieruPortBinding,
-    MieruTransport, OutboundConfig, canonicalize_mieru_port_bindings, parse_mieru_port_spec,
+    MieruTransport, OutboundConfig, parse_mieru_port_spec,
 };
 use serde_yaml::{Mapping, Value};
 
 use super::{
-    EntryIssue, NodeResult, read_network, reject_active_key, reject_enabled,
+    EntryIssue, NodeResult, coalesce_equal, read_network, reject_active_key, reject_enabled,
     take_optional_credential, take_optional_string, take_text,
 };
 use crate::subscription::clash::{fields, mieru as clash_mieru};
@@ -60,12 +60,19 @@ pub(super) fn parse(
             .map(|v| clash_mieru::parse_port_bindings_array(&v))
             .transpose()?;
 
-        let port_range = take_optional_string(&mut s, "server_port_range")?
-            .or(take_optional_string(&mut s, "port_range")?)
-            .filter(|v| !v.trim().is_empty());
+        let port_range = coalesce_equal(
+            ["server_port_range", "port_range"].into_iter().map(|key| {
+                take_optional_string(&mut s, key)?
+                    .filter(|v| !v.trim().is_empty())
+                    .as_deref()
+                    .map(parse_mieru_port_spec)
+                    .transpose()
+            }),
+            "conflicting Mieru port ranges",
+        )?;
         let transport_text = take_text(&mut s, "transport")?;
 
-        let mut port_bindings = if let Some(bindings) = explicit_bindings {
+        let port_bindings = if let Some(bindings) = explicit_bindings {
             if server_port.is_some() || port_range.is_some() {
                 return Err(
                     "sing-box Mieru cannot combine port_bindings with server_port or server_port_range",
@@ -82,7 +89,7 @@ pub(super) fn parse(
                     return Err("sing-box Mieru cannot set both server_port and server_port_range");
                 }
                 (Some(p), None) => (p, p),
-                (None, Some(r)) => parse_mieru_port_spec(&r)?,
+                (None, Some(range)) => range,
                 (None, None) => {
                     return Err(
                         "sing-box Mieru requires server_port, server_port_range, or port_bindings",
@@ -117,7 +124,6 @@ pub(super) fn parse(
             take_optional_string(&mut s, "traffic_pattern")?.filter(|v| !v.trim().is_empty());
         let network = read_network(&mut s)?;
 
-        canonicalize_mieru_port_bindings(&mut port_bindings);
         let primary_port = port_bindings
             .first()
             .map(|b| b.start)

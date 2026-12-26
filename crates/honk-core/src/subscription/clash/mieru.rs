@@ -50,6 +50,7 @@ pub(in crate::subscription) fn parse_port_bindings_array(
             transport,
         });
     }
+    honk_config::node::canonicalize_mieru_port_bindings(&mut out);
     Ok(out)
 }
 
@@ -105,11 +106,15 @@ pub(super) fn parse(mapping: &Mapping) -> Result<NodeDraft, &'static str> {
         .filter(|s| !s.is_empty())
         .ok_or("Mieru password is missing")?;
 
-    let explicit_bindings = yaml_value(mapping, "port-bindings")
-        .or_else(|| yaml_value(mapping, "port_bindings"))
-        .filter(|v| !matches!(v, Value::Null))
-        .map(parse_port_bindings_array)
-        .transpose()?;
+    let explicit_bindings = coalesce_equal(
+        ["port-bindings", "port_bindings"].into_iter().map(|key| {
+            yaml_value(mapping, key)
+                .filter(|v| !matches!(v, Value::Null))
+                .map(parse_port_bindings_array)
+                .transpose()
+        }),
+        "conflicting Mieru port bindings",
+    )?;
 
     let single_port = fields::u64_alias(mapping, &["port"])?
         .map(|p| {
@@ -123,7 +128,7 @@ pub(super) fn parse(mapping: &Mapping) -> Result<NodeDraft, &'static str> {
         .filter(|s| !s.trim().is_empty());
     let transport_text = fields::text_alias(mapping, &["transport", "protocol"])?;
 
-    let mut port_bindings = if let Some(bindings) = explicit_bindings {
+    let port_bindings = if let Some(bindings) = explicit_bindings {
         if single_port.is_some() || port_range.is_some() {
             return Err("Mieru cannot combine port-bindings with port or port-range");
         }
@@ -174,7 +179,6 @@ pub(super) fn parse(mapping: &Mapping) -> Result<NodeDraft, &'static str> {
         "Mieru network conflicts with udp",
     )?;
 
-    honk_config::node::canonicalize_mieru_port_bindings(&mut port_bindings);
     let primary_port = port_bindings
         .first()
         .map(|b| b.start)
